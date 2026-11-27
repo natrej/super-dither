@@ -2,6 +2,7 @@
 #include "image_loader.hpp"
 #include "obj_loader.hpp"
 #include "png_writer.hpp"
+#include "prompt_gen.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
 #include "scenes/flower_scene.hpp"
@@ -9,6 +10,7 @@
 #include "scenes/moon_sea_scene.hpp"
 #include "scenes/dungeon_skeleton_scene.hpp"
 
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -23,6 +25,10 @@ struct CliConfig {
     std::string sceneName = "flower";
     std::string objPath;
     std::string imagePath;
+    std::string promptText;
+    std::string provider = "auto";
+    std::string model;
+    std::string saveBasePath;
     std::string output;
     int width = 2400;
     int height = 3000;
@@ -41,16 +47,41 @@ struct CliConfig {
     bool serpentine = true;
     bool glitchAccents = true;
     bool closeup = false;
+    bool rawPrompt = false;
 };
+
+std::string slugifyPrompt(const std::string& text) {
+    std::string out;
+    bool prevUs = false;
+    for (unsigned char ch : text) {
+        if (std::isalnum(ch)) {
+            out.push_back(static_cast<char>(std::tolower(ch)));
+            prevUs = false;
+        } else if (!out.empty() && !prevUs) {
+            out.push_back('_');
+            prevUs = true;
+        }
+        if (out.size() >= 44) break;
+    }
+    while (!out.empty() && out.back() == '_') out.pop_back();
+    return out.empty() ? "prompt_output" : out;
+}
 
 void printUsage(const char* prog) {
     std::cout
-        << "super-dither — Unified High-DPI Procedural 3D, OBJ & Photorealistic Image Dithering Engine (C++20)\n\n"
+        << "super-dither — Unified High-DPI Prompt, Image, OBJ & Procedural 3D Dithering Engine (C++20)\n\n"
         << "Usage: " << prog << " [options]\n\n"
         << "Subject Selection:\n"
-        << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon | dungeon (default: flower)\n"
+        << "  -p, --prompt \"<text>\"     Generate a photorealistic studio base plate from a text prompt\n"
+        << "                            (uses GEMINI_API_KEY / GOOGLE_API_KEY or OPENAI_API_KEY)\n"
+        << "  -i, --image <path.png>    Load any photorealistic raster image (PNG / PPM / PGM)\n"
         << "  --obj <path.obj>          Load any external Wavefront .obj 3D model\n"
-        << "  -i, --image <path.png>    Load any photorealistic raster image (PNG / PPM / PGM)\n\n"
+        << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon | dungeon (default: flower)\n\n"
+        << "Prompt Generation Controls (--prompt):\n"
+        << "  --provider <name>         auto | gemini | openai (default: auto)\n"
+        << "  --model <id>              Override image generation model ID (or set SUPER_DITHER_MODEL)\n"
+        << "  --save-base <path.png>    Keep the generated photorealistic base PNG at this path\n"
+        << "  --raw-prompt              Send prompt verbatim without photorealistic studio lighting enhancer\n\n"
         << "Output & Dithering:\n"
         << "  -o, --output <path>       Output PNG path (default: <subject>.png)\n"
         << "  -w, --width <px>          Image width in pixels (default: 2400)\n"
@@ -98,6 +129,20 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.objPath = needVal(arg);
         } else if (arg == "-i" || arg == "--image") {
             cfg.imagePath = needVal(arg);
+        } else if (arg == "-p" || arg == "--prompt") {
+            cfg.promptText = needVal(arg);
+        } else if (arg == "--provider") {
+            cfg.provider = needVal(arg);
+            if (cfg.provider != "auto" && cfg.provider != "gemini" && cfg.provider != "openai") {
+                std::cerr << "Error: unknown provider '" << cfg.provider << "' (expected auto | gemini | openai)\n";
+                std::exit(1);
+            }
+        } else if (arg == "--model") {
+            cfg.model = needVal(arg);
+        } else if (arg == "--save-base") {
+            cfg.saveBasePath = needVal(arg);
+        } else if (arg == "--raw-prompt") {
+            cfg.rawPrompt = true;
         } else if (arg == "-o" || arg == "--output") {
             cfg.output = needVal(arg);
         } else if (arg == "-w" || arg == "--width") {
@@ -165,8 +210,11 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
 
     const bool isObj = !cfg.objPath.empty();
     const bool isImg = !cfg.imagePath.empty();
+    const bool isPrompt = !cfg.promptText.empty();
     if (cfg.output.empty()) {
-        if (isImg) {
+        if (isPrompt) {
+            cfg.output = slugifyPrompt(cfg.promptText) + ".png";
+        } else if (isImg) {
             cfg.output = std::filesystem::path(cfg.imagePath).stem().string() + "_dithered.png";
         } else if (isObj) {
             cfg.output = std::filesystem::path(cfg.objPath).stem().string() + ".png";
@@ -175,10 +223,13 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
         }
     }
     if (!cfg.palette.has_value()) {
-        if (!isObj && !isImg && (cfg.sceneName == "hell" || cfg.sceneName == "dungeon")) {
+        if (cfg.dither == super_dither::DitherMethod::Modulation) {
+            cfg.palette = super_dither::PalettePreset::Marathon;
+            cfg.paletteName = "marathon";
+        } else if (!isObj && !isImg && !isPrompt && (cfg.sceneName == "hell" || cfg.sceneName == "dungeon")) {
             cfg.palette = super_dither::PalettePreset::Etching;
             cfg.paletteName = "etching";
-        } else if (!isObj && !isImg && cfg.sceneName == "moon") {
+        } else if (!isObj && !isImg && !isPrompt && cfg.sceneName == "moon") {
             cfg.palette = super_dither::PalettePreset::Cobalt;
             cfg.paletteName = "cobalt";
         } else {
@@ -206,7 +257,45 @@ int main(int argc, char** argv) {
     size_t numTris = 0;
     std::chrono::steady_clock::time_point tScene, tRender;
 
-    if (!cfg.imagePath.empty()) {
+    if (!cfg.promptText.empty()) {
+        subjectLabel = "prompt:\"" + cfg.promptText + "\"";
+        const bool keepBase = !cfg.saveBasePath.empty();
+        const std::string basePath = keepBase
+            ? cfg.saveBasePath
+            : (std::filesystem::temp_directory_path() /
+               ("super_dither_base_" + std::to_string(getpid()) + ".png")).string();
+
+        super_dither::PromptGenConfig pcfg;
+        pcfg.prompt = cfg.promptText;
+        pcfg.outputPngPath = basePath;
+        pcfg.provider = cfg.provider;
+        pcfg.model = cfg.model;
+        pcfg.width = cfg.width;
+        pcfg.height = cfg.height;
+        pcfg.palette = palette;
+        pcfg.rawPrompt = cfg.rawPrompt;
+
+        try {
+            super_dither::generatePhotorealisticBase(pcfg);
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << "\n";
+            return 1;
+        }
+        tScene = std::chrono::steady_clock::now();
+
+        super_dither::ImageInputConfig icfg;
+        icfg.width = cfg.width;
+        icfg.height = cfg.height;
+        icfg.drawBorder = cfg.drawBorder.value_or(false);
+        icfg.darkBackground = super_dither::isDarkBackgroundPalette(palette);
+        continuous = super_dither::loadRasterImage(basePath, icfg);
+
+        if (!keepBase) {
+            std::error_code ec;
+            std::filesystem::remove(basePath, ec);
+        }
+        tRender = std::chrono::steady_clock::now();
+    } else if (!cfg.imagePath.empty()) {
         subjectLabel = std::filesystem::path(cfg.imagePath).filename().string();
         tScene = std::chrono::steady_clock::now();
 
@@ -302,10 +391,14 @@ int main(int argc, char** argv) {
               << "  Style      : dither=" << cfg.ditherName
               << ", palette=" << cfg.paletteName
               << ", dot-scale=" << cfg.dotScale << "px\n";
-    if (cfg.imagePath.empty()) {
+    if (cfg.imagePath.empty() && cfg.promptText.empty()) {
         std::cout << "  Geometry   : " << numVerts << " vertices, " << numTris << " triangles\n";
     }
-    std::cout << "  Timings    : scene=" << ms(t0, tScene) << "ms, render=" << ms(tScene, tRender)
+    if (!cfg.promptText.empty() && !cfg.saveBasePath.empty()) {
+        std::cout << "  Base Plate : " << cfg.saveBasePath << "\n";
+    }
+    std::cout << "  Timings    : " << (cfg.promptText.empty() ? "scene=" : "generate=") << ms(t0, tScene)
+              << "ms, " << (cfg.promptText.empty() && cfg.imagePath.empty() ? "render=" : "load=") << ms(tScene, tRender)
               << "ms, dither=" << ms(tRender, tDither) << "ms, png=" << ms(tDither, tEnd)
               << "ms (total " << ms(t0, tEnd) << "ms)\n";
 

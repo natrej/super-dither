@@ -1,6 +1,6 @@
 # super-dither
 
-A self-contained **C++20 high-DPI dithering & engraving engine** for generating museum-grade 1-bit archival prints, multi-color risographs, and *Marathon*-style topographic scanline halftones from **photorealistic images (`--image`)**, **external Wavefront `.obj` 3D scans (`--obj`)**, or **procedural 3D scenes (`--scene`)** — powered by one unified C++20 rasterizer/loader, serpentine error diffusion, Rutt-Etra scanline modulation, and a lossless PNG encoder with exact `pHYs` print DPI metadata.
+A self-contained **C++20 high-DPI dithering & engraving engine** for generating museum-grade 1-bit archival prints, multi-color risographs, and *Marathon*-style topographic scanline halftones from **photorealistic text prompts (`--prompt`)**, **photorealistic images (`--image`)**, **external Wavefront `.obj` 3D scans (`--obj`)**, or **procedural 3D scenes (`--scene`)** — powered by one unified engine, serpentine error diffusion, Rutt-Etra scanline modulation, and a lossless PNG encoder with exact `pHYs` print DPI metadata.
 
 ## Gallery (2400 × 3000 px @ 300 DPI)
 
@@ -10,13 +10,33 @@ A self-contained **C++20 high-DPI dithering & engraving engine** for generating 
 
 ## Build
 
-Requires `g++` (C++20 with OpenMP) and `zlib` (`-lz`). Zero other third-party dependencies.
+Requires `g++` (C++20 with OpenMP) and `zlib` (`-lz`). Zero other third-party C++ dependencies (`--prompt` uses Python 3 standard library).
 
 ```bash
 make
 ```
 
 ## Usage
+
+### Generate Photorealistic Subjects From Text (`--prompt`)
+
+Set either `GEMINI_API_KEY` (Google AI Studio — recommended) or `OPENAI_API_KEY`, then describe any subject. `super-dither` automatically frames it as a photorealistic chiaroscuro/studio photograph tailored to your palette, downloads the base plate, and dithers it at 300 DPI:
+
+```bash
+export GEMINI_API_KEY="your-key-here"   # or OPENAI_API_KEY="sk-..."
+
+# Marathon red topographic scanline modulation (auto-selects --palette marathon)
+./super-dither --prompt "a chained skeleton in a dark gothic dungeon" \
+  --dither modulation --no-border -o dungeon_marathon.png
+
+# 1-bit archival ink engraving + keep the photorealistic base plate
+./super-dither --prompt "a wolf standing in a misty pine forest" \
+  --dither atkinson --palette ink --border --save-base wolf_base.png -o wolf_300dpi.png
+
+# 7-color Brimstone risograph using OpenAI explicitly
+./super-dither --prompt "an ancient knight in a burning cathedral" \
+  --provider openai --dither jjn --palette brimstone -o knight_brimstone.png
+```
 
 ### Dither Any Photorealistic Image (`--image`)
 
@@ -57,6 +77,11 @@ Feed any photorealistic PNG/PPM/PGM photograph, studio chiaroscuro render, or ge
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `-p, --prompt "<text>"` | — | Generate a photorealistic studio base plate from text (`GEMINI_API_KEY` or `OPENAI_API_KEY`) |
+| `--provider <name>` | `auto` | `[prompt]` Image API provider: `auto`, `gemini`, or `openai` (`SUPER_DITHER_API_BASE` supported) |
+| `--model <id>` | provider default | `[prompt]` Override image generation model ID (or set `SUPER_DITHER_MODEL`) |
+| `--save-base <path.png>` | temp file | `[prompt]` Keep the generated photorealistic base PNG instead of deleting after dithering |
+| `--raw-prompt` | off | `[prompt]` Send prompt verbatim without the automatic photorealistic chiaroscuro lighting enhancer |
 | `-i, --image <path>` | — | Load any photorealistic raster image (PNG, PPM `P6`, or PGM `P5`) |
 | `--obj <path.obj>` | — | Render any external Wavefront `.obj` 3D mesh |
 | `-s, --scene <name>` | `flower` | Built-in procedural scene: `flower`, `hell`, `moon`, or `dungeon` |
@@ -80,6 +105,7 @@ Feed any photorealistic PNG/PPM/PGM photograph, studio chiaroscuro render, or ge
 
 One unified engine — zero new renderers needed for any subject:
 
+- [`src/prompt_gen.hpp`](src/prompt_gen.hpp) & [`scripts/generate_base.py`](scripts/generate_base.py) — Safe `fork`/`execvp` bridge + stdlib-only photorealistic image generator supporting Google Gemini/Imagen and OpenAI APIs.
 - [`src/image_loader.hpp`](src/image_loader.hpp) — Zero-dependency PNG (8/16-bit, all scanline filters via `zlib`) & PPM/PGM raster loader with aspect-preserving cover resampling.
 - [`src/scene.hpp`](src/scene.hpp) — Core `Mesh`, `Camera`, `Light`, `Material`, `EngravingConfig`, and `Scene` descriptors.
 - [`src/renderer.hpp`](src/renderer.hpp) — Single shared software G-buffer rasterizer, OpenMP multi-scale SSAO, lighting/material evaluator, copperplate silhouette contours, and archival border framing.
