@@ -145,11 +145,11 @@ inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
             };
         case PalettePreset::Marathon:
             return {
-                {4, 1, 2},        // 0: pitch void black
-                {104, 4, 9},      // 1: deep shadow crimson
-                {224, 10, 18},    // 2: Marathon signal red
-                {255, 20, 26},    // 3: blazing graphic red accent
-                {248, 242, 240}   // 4: stark highlight white
+                {0, 0, 0},        // 0: pure pitch black void
+                {110, 0, 0},      // 1: dark dried-blood shadow crimson
+                {236, 0, 6},      // 2: saturated Marathon signal red
+                {255, 18, 28},    // 3: blazing graphic red accent
+                {246, 224, 224}   // 4: warm glowing highlight white
             };
     }
     return {{20, 19, 24}, {245, 241, 232}};
@@ -281,14 +281,15 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
     };
 
     if (opt.method == DitherMethod::Modulation) {
-        // 1. Extract luminance & compute silky smoothed topographic displacement field
+        // 1. Extract luminance & compute high-detail topographic displacement field
+        //    Keep blur radius very tight so every tooth, ridge, bone fissure, and rib
+        //    carves steep topographic contour waves rather than flat horizontal bars!
         std::vector<float> luma(static_cast<size_t>(gw) * static_cast<size_t>(gh), 0.0f);
         for (size_t i = 0; i < luma.size(); ++i) {
             luma[i] = 0.299f * buf[i * 3 + 0] + 0.587f * buf[i * 3 + 1] + 0.114f * buf[i * 3 + 2];
         }
 
-        // Smooth displacement field so topographic scanlines flow smoothly over 3D curves
-        const int blurRad = std::max(3, std::min(gw, gh) / 72);
+        const int blurRad = std::max(3, std::min(gw, gh) / 145);
         std::vector<float> tmp(luma.size(), 0.0f);
         std::vector<float> smooth(luma.size(), 0.0f);
 
@@ -313,18 +314,29 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 }
             }
         };
-        // Two passes approximate a smooth Gaussian blur for fluid Rutt-Etra contour waves
         boxBlurPass(luma, smooth, blurRad);
         std::vector<float> smooth2(luma.size(), 0.0f);
         boxBlurPass(smooth, smooth2, blurRad);
 
-        // 2. Continuous Topographic Rutt-Etra Scanline Modulation + Gritty Bayer Shadow Dither
-        const double pitch = std::max(4.2, static_cast<double>(gh) / 168.0);
-        const double warpAmp = 2.85; // silky upward topographic wave bend over protruding 3D forms
+        // 2. Flowing Topographic Rutt-Etra Ribbon Modulation + Pure Gritty Bayer Shadows
+        const double pitch = std::max(5.2, static_cast<double>(gh) / 142.0);
+        const double warpAmp = 4.65; // dramatic sweeping contour curves without folding into bullseye rings
+        const double rippleFreq = 6.283185307179586 / std::max(40.0, static_cast<double>(gw) * 0.11);
 
         auto sstep = [](double e0, double e1, double x) -> double {
             double t = std::clamp((x - e0) / (e1 - e0), 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
+        };
+        auto mixd = [](double a, double b, double t) -> double {
+            return a + (b - a) * t;
+        };
+
+        // Crisp 4x4 diagonal halftone matrix to pair with Bayer 8x8 for dark bone stipple
+        static constexpr int diag4[4][4] = {
+            { 0,  8,  2, 10},
+            {12,  4, 14,  6},
+            { 3, 11,  1,  9},
+            {15,  7, 13,  5}
         };
 
         for (int y = 0; y < gh; ++y) {
@@ -337,39 +349,62 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 }
 
                 double L = static_cast<double>(luma[idx]);
+                // Smooth displacement heightfield keeps ribbon waves silky & unbroken while L preserves micro-detail
                 double Ls = static_cast<double>(smooth2[idx]);
                 double bayer = (bayer8[y & 7][x & 7] + 0.5) / 64.0;
+                double d4 = (diag4[y & 3][x & 3] + 0.5) / 16.0;
+                double ditherT = 0.65 * bayer + 0.35 * d4;
 
-                // Warped horizontal scanline phase
-                double phase = (static_cast<double>(y) / pitch) + warpAmp * Ls;
+                // Topographic Rutt-Etra wave phase: bright 3D ridges sweep ribbons smoothly upward
+                double ripple = 0.14 * std::sin(static_cast<double>(x) * rippleFreq + Ls * 2.5);
+                double phase = (static_cast<double>(y) / pitch) + warpAmp * Ls + ripple;
                 double wave = 0.5 + 0.5 * std::cos(phase * 6.283185307179586);
 
                 if (opt.palette == PalettePreset::Marathon) {
-                    // Seamless continuous transition:
-                    // Deep shadows -> gritty crimson-on-black Bayer crosshatch
-                    // Midtones     -> glowing Marathon red topographic scanlines
-                    // Highlights   -> crisp stark white topographic waves carved by thin red troughs
-                    double lineStrength = sstep(0.10, 0.44, L);
-                    double Lbase = (L < 0.70) ? L : 0.70 + 0.12 * std::tanh((L - 0.70) / 0.20);
-                    double bayerWeight = 0.24 * (1.0 - 0.68 * lineStrength);
-                    double waveWeight = 0.44 * lineStrength;
-                    double sig = Lbase + waveWeight * (wave - 0.5) + bayerWeight * (bayer - 0.5);
+                    // Chiaroscuro black-crush so dark shadows fall cleanly into true #000000 void
+                    double Lp = std::pow(std::clamp(L, 0.0, 1.0), 1.18);
 
-                    if (sig < 0.14) {
-                        indices[idx] = 0; // pitch void black
-                    } else if (sig < 0.36) {
-                        indices[idx] = 1; // deep shadow crimson
-                    } else if (sig < 0.68) {
-                        indices[idx] = 2; // Marathon signal red
+                    if (Lp < 0.26) {
+                        // Zone 1: Pure gritty dark-crimson-on-black ordered halftone (ZERO scanlines)
+                        double s = Lp / 0.26;
+                        if (s < 0.04) {
+                            indices[idx] = 0; // pure void black
+                        } else {
+                            double f = (s - 0.04) / 0.96;
+                            indices[idx] = (f > ditherT) ? 1 : 0;
+                        }
+                    } else if (Lp < 0.50) {
+                        // Zone 2: Seamless transition from dark crimson stipple -> fiery red topographic waves
+                        double t = (Lp - 0.26) / 0.24; // 0 .. 1
+                        double wMix = sstep(0.0, 0.85, t);
+                        double sig = mixd(ditherT, wave, wMix) + 0.14 * (1.0 - 0.4 * wMix) * (ditherT - 0.5);
+                        double redTh = mixd(1.02, 0.14, std::pow(t, 0.90));
+                        if (sig > redTh) {
+                            indices[idx] = 2; // saturated Marathon signal red
+                        } else if (t < 0.22 && (1.0 - t / 0.22) * 0.22 > ditherT && wave < 0.35) {
+                            indices[idx] = 0; // delicate residual black stipple at deep shadow edge
+                        } else {
+                            indices[idx] = 1; // dark dried-blood crimson
+                        }
                     } else {
-                        indices[idx] = 4; // stark highlight white
+                        // Zone 3: Razor-thin glowing warm-white topographic ribbons over vivid red
+                        double h = std::clamp((Lp - 0.50) / 0.50, 0.0, 1.0);
+                        double whiteThresh = mixd(0.95, 0.44, std::pow(h, 0.84));
+                        double wJit = wave + 0.08 * (ditherT - 0.5);
+                        if (wJit > whiteThresh) {
+                            indices[idx] = 4; // warm glowing highlight white
+                        } else if (h < 0.18 && wJit < mixd(0.14, 0.0, h / 0.18)) {
+                            indices[idx] = 1; // subtle crimson depth at lower-highlight troughs
+                        } else {
+                            indices[idx] = 2; // saturated Marathon signal red trough
+                        }
                     }
                 } else if (isMono) {
-                    double lineStrength = sstep(0.08, 0.38, L);
-                    double sig = L + 0.40 * lineStrength * (wave - 0.5) + 0.22 * (1.0 - 0.5 * lineStrength) * (bayer - 0.5);
+                    double lineStrength = sstep(0.12, 0.44, L);
+                    double sig = L + 0.44 * lineStrength * (wave - 0.5) + 0.24 * (1.0 - 0.55 * lineStrength) * (ditherT - 0.5);
                     indices[idx] = (sig >= 0.5) ? 1 : 0;
                 } else {
-                    float mod = static_cast<float>(0.76 + 0.48 * wave + 0.16 * (bayer - 0.5));
+                    float mod = static_cast<float>(0.76 + 0.48 * wave + 0.16 * (ditherT - 0.5));
                     float r = std::clamp(buf[idx * 3 + 0] * mod, 0.0f, 1.0f);
                     float g = std::clamp(buf[idx * 3 + 1] * mod, 0.0f, 1.0f);
                     float b = std::clamp(buf[idx * 3 + 2] * mod, 0.0f, 1.0f);
@@ -378,31 +413,32 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
             }
         }
 
-        // 3. Sleek geometric Marathon graphic-red L-bracket / square accents snapped to strong silhouette edges
+        // 3. Crisp geometric Marathon graphic-red L-bracket / square accents snapped to bright focal contours
         if (opt.glitchAccents && opt.palette == PalettePreset::Marathon) {
-            struct Candidate { int x, y; float grad; };
+            struct Candidate { int x, y; float score; };
             std::vector<Candidate> cands;
             const int step = std::max(8, gw / 64);
-            const int margin = std::max(16, gw / 14);
+            const int margin = std::max(18, gw / 14);
             for (int y = margin; y < gh - margin; y += step) {
                 for (int x = margin; x < gw - margin; x += step) {
                     size_t idx = static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x);
                     if (cellMask[idx] == 0) continue;
-                    float gx = std::abs(luma[idx + 2] - luma[idx - 2]);
-                    float gy = std::abs(luma[idx + static_cast<size_t>(2 * gw)] - luma[idx - static_cast<size_t>(2 * gw)]);
+                    float gx = std::abs(luma[idx + 3] - luma[idx - 3]);
+                    float gy = std::abs(luma[idx + static_cast<size_t>(3 * gw)] - luma[idx - static_cast<size_t>(3 * gw)]);
                     float grad = gx + gy;
-                    if (grad > 0.36f && luma[idx] > 0.18f) {
-                        cands.push_back({x, y, grad});
+                    // Focus accents strictly along crisp bright-vs-dark anatomical contours
+                    if (grad > 0.38f && luma[idx] > 0.28f) {
+                        cands.push_back({x, y, grad * (0.6f + luma[idx])});
                     }
                 }
             }
             std::sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) {
-                return a.grad > b.grad;
+                return a.score > b.score;
             });
 
             std::vector<std::pair<int, int>> placed;
-            const int minDist = std::max(40, gw / 7);
-            const int unit = std::max(4, gw / 88);
+            const int minDist = std::max(44, gw / 8);
+            const int unit = std::max(5, gw / 72);
             auto paintRect = [&](int rx, int ry, int rw, int rh) {
                 for (int py = std::max(0, ry); py < std::min(gh, ry + rh); ++py) {
                     for (int px = std::max(0, rx); px < std::min(gw, rx + rw); ++px) {
@@ -412,7 +448,7 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 }
             };
 
-            for (size_t i = 0; i < cands.size() && placed.size() < 11; ++i) {
+            for (size_t i = 0; i < cands.size() && placed.size() < 12; ++i) {
                 const auto& c = cands[i];
                 bool farEnough = true;
                 for (const auto& p : placed) {
@@ -422,17 +458,25 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                     }
                 }
                 if (!farEnough) continue;
-                int shape = static_cast<int>(placed.size() % 4);
+                int shape = static_cast<int>(placed.size() % 5);
                 if (shape == 0) {
+                    // Classic L-bracket
                     paintRect(c.x, c.y, unit, unit * 3);
                     paintRect(c.x, c.y + unit * 2, unit * 2, unit);
                 } else if (shape == 1) {
+                    // Inverted top-right L-bracket
                     paintRect(c.x, c.y, unit * 2, unit);
                     paintRect(c.x + unit, c.y, unit, unit * 3);
                 } else if (shape == 2) {
-                    paintRect(c.x, c.y, unit * 2, unit * 2);
-                } else {
+                    // Mirrored J-bracket
+                    paintRect(c.x + unit, c.y, unit, unit * 3);
+                    paintRect(c.x, c.y + unit * 2, unit * 2, unit);
+                } else if (shape == 3) {
+                    // Vertical glitch bar
                     paintRect(c.x, c.y, unit, unit * 3);
+                } else {
+                    // Crisp 2x2 graphic square
+                    paintRect(c.x, c.y, unit * 2, unit * 2);
                 }
                 placed.emplace_back(c.x, c.y);
             }

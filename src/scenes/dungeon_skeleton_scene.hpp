@@ -14,6 +14,7 @@ namespace super_dither::scenes {
 struct DungeonConfig {
     uint64_t seed = 13472026;
     bool drawBorder = true;
+    bool closeup = false;
 };
 
 inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
@@ -282,12 +283,14 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
         return skelOrigin + rotateY(p, skelYaw);
     };
 
-    // 2a. Museum-Grade Anatomical Skull (Deep Pitch-Black Hollow Orbits, Fierce Brow, Zygomatic Arches, Nasal Hollow, Teeth & Jaw)
+    // 2a. Hyper-Sculpted Anatomical Skull (Deep Rimmed Orbits, Piriform Nose + Septum,
+    //     Zygomatic Arches, Alveolar Maxilla, 28 Chiseled Teeth, Screaming Hinged Mandible, Sutures & Bone Relief)
     {
         const Vec3 skullCenterLocal(0.02, 2.38, 0.11);
-        const double headTiltX = 0.18;
-        const double headYawY = -0.20;
-        const double headRollZ = -0.10;
+        const double headTiltX = cfg.closeup ? -0.13 : 0.18;  // chin slightly raised in heroic roaring closeup
+        const double headYawY  = cfg.closeup ? -0.48 : -0.20; // fierce 3/4 view turned left in closeup
+        const double headRollZ = cfg.closeup ?  0.04 : -0.10;
+        const double jawOpen   = cfg.closeup ?  0.35 : 0.15;  // fierce anatomically balanced roaring open jaw!
 
         auto toSkull = [&](const Vec3& lp) -> Vec3 {
             Vec3 p = rotateX(lp, headTiltX);
@@ -296,10 +299,73 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
             return toSkel(skullCenterLocal + p);
         };
 
-        // Build skull mesh manually so we can store exact `socketDarkness` in `vert.extra`!
+        // Helper: individually chiseled 3D anatomical tooth crown (rounded prism with convex labial enamel face!)
+        auto addSculptedTooth = [&](const Vec3& basePos, const Vec3& outDir, const Vec3& sideDir, const Vec3& downDir,
+                                    double halfW, double crownH, double halfD, uint16_t partId) {
+            const int nu = 7, nv = 10;
+            const int cols = nv + 1, rows = nu + 1;
+            const uint32_t baseIdx = static_cast<uint32_t>(mesh.vertices.size());
+            std::vector<Vec3> pts(static_cast<size_t>(rows * cols));
+
+            for (int iu = 0; iu <= nu; ++iu) {
+                double u = static_cast<double>(iu) / nu; // 0 = gum root, 1 = biting incisal edge
+                // Slight bulge in mid-crown, chisel taper toward biting edge
+                double wProfile = (0.76 + 0.28 * std::sin(u * PI * 0.85)) * (1.0 - 0.14 * std::pow(u, 3.0));
+                double dProfile = (0.85 + 0.22 * std::sin(u * PI * 0.65)) * (1.0 - 0.62 * std::pow(u, 2.2));
+                double yOff = u * crownH;
+                double tipCap = (iu == nu) ? 0.18 : 1.0;
+
+                for (int iv = 0; iv <= nv; ++iv) {
+                    double v = static_cast<double>(iv) / nv;
+                    double ang = v * TWO_PI;
+                    double ca = std::cos(ang), sa = std::sin(ang);
+                    // Superellipse cross-section for flat-chiseled labial face & crisp mesial/distal corners
+                    double sgnC = (ca >= 0.0) ? 1.0 : -1.0;
+                    double sgnS = (sa >= 0.0) ? 1.0 : -1.0;
+                    double sx = sgnS * std::pow(std::abs(sa), 0.72) * halfW * wProfile * tipCap;
+                    double sz = sgnC * std::pow(std::abs(ca), 0.72) * halfD * dProfile * tipCap;
+                    // Subtle vertical enamel fluting on front face
+                    double enamelCurve = (ca > 0.0) ? (0.0022 * std::sin(u * PI)) : 0.0;
+                    Vec3 lp = basePos + downDir * yOff + sideDir * sx + outDir * (sz + enamelCurve);
+                    pts[static_cast<size_t>(iu * cols + iv)] = toSkull(lp);
+                }
+            }
+            std::vector<Vec3> norms(pts.size(), Vec3(0, 0, 0));
+            for (int iu = 0; iu < nu; ++iu) {
+                for (int iv = 0; iv < nv; ++iv) {
+                    size_t a = static_cast<size_t>(iu * cols + iv);
+                    size_t b = static_cast<size_t>((iu + 1) * cols + iv);
+                    size_t c = static_cast<size_t>((iu + 1) * cols + (iv + 1));
+                    size_t d = static_cast<size_t>(iu * cols + (iv + 1));
+                    Vec3 n1 = cross(pts[b] - pts[a], pts[c] - pts[a]);
+                    Vec3 n2 = cross(pts[c] - pts[a], pts[d] - pts[a]);
+                    norms[a] += n1 + n2;
+                    norms[b] += n1;
+                    norms[c] += n1 + n2;
+                    norms[d] += n2;
+                }
+            }
+            for (size_t i = 0; i < pts.size(); ++i) {
+                // Darken the gum root seam slightly so each tooth separates sharply!
+                double rootShade = (i < static_cast<size_t>(cols * 2)) ? 0.25 : 0.0;
+                mesh.vertices.push_back({pts[i], normalize(norms[i]), 0.0, 0.0, rootShade});
+            }
+            for (int iu = 0; iu < nu; ++iu) {
+                for (int iv = 0; iv < nv; ++iv) {
+                    uint32_t a = baseIdx + static_cast<uint32_t>(iu * cols + iv);
+                    uint32_t b = baseIdx + static_cast<uint32_t>((iu + 1) * cols + iv);
+                    uint32_t c = baseIdx + static_cast<uint32_t>((iu + 1) * cols + (iv + 1));
+                    uint32_t d = baseIdx + static_cast<uint32_t>(iu * cols + (iv + 1));
+                    mesh.triangles.push_back({a, b, c, MAT_BONE, partId});
+                    mesh.triangles.push_back({a, c, d, MAT_BONE, partId});
+                }
+            }
+        };
+
+        // 1) High-Resolution Sculpted Cranium & Upper Facial Skeleton
         {
             uint16_t craniumId = nextPartId++;
-            const int nu = 64, nv = 76;
+            const int nu = 116, nv = 136;
             const int cols = nv + 1, rows = nu + 1;
             const uint32_t baseIdx = static_cast<uint32_t>(mesh.vertices.size());
 
@@ -308,68 +374,104 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
 
             for (int iu = 0; iu <= nu; ++iu) {
                 double u = static_cast<double>(iu) / nu;
-                double theta = u * PI * 0.90;
+                double theta = u * PI * 0.91;
                 double st = std::sin(theta), ct = std::cos(theta);
 
                 for (int iv = 0; iv <= nv; ++iv) {
                     double v = static_cast<double>(iv) / nv;
                     double phi = (v - 0.5) * TWO_PI; // phi = 0 is straight front (+Z)
                     double sp = std::sin(phi), cp = std::cos(phi);
+                    double aphi = std::abs(phi);
 
-                    double rx = 0.205, ry = 0.214, rz = 0.228;
+                    // Authentic elongated human neurocranium (full dome forehead, wider parietal bosses, longer occiput)
+                    double rx = 0.200, ry = 0.228, rz = 0.250;
 
-                    double faceMask = smoothstep(0.05, 0.65, cp);
-                    double lowerMask = smoothstep(0.46, 0.86, u);
-                    double templePinch = std::exp(-std::pow((std::abs(phi) - 0.92) / 0.30, 2.0)) *
-                                         smoothstep(0.30, 0.64, u) * smoothstep(0.86, 0.55, u);
+                    double faceMask = smoothstep(-0.05, 0.65, cp);
+                    double lowerMask = smoothstep(0.48, 0.88, u);
+                    // Parietal boss widening behind the temples
+                    double parietalBoss = std::exp(-std::pow((aphi - 1.48) / 0.58, 2.0) - std::pow((u - 0.36) / 0.19, 2.0)) * 0.082;
+                    // Concave temporal fossa behind the eyes
+                    double templePinch = std::exp(-std::pow((aphi - 1.02) / 0.28, 2.0)) *
+                                         smoothstep(0.30, 0.56, u) * smoothstep(0.84, 0.54, u);
+                    // Crisp raised superior temporal line ridge bounding top of temporal fossa
+                    double tempLine = std::exp(-std::pow((u - (0.33 + 0.09 * smoothstep(0.48, 1.35, aphi))) / 0.028, 2.0)) *
+                                      smoothstep(0.45, 0.75, aphi) * smoothstep(1.65, 1.15, aphi) * 0.032;
 
-                    double r = 1.0 - 0.16 * templePinch;
-                    r *= 1.0 - 0.28 * lowerMask * (1.0 - 0.32 * faceMask);
+                    double r = 1.0 + parietalBoss - 0.18 * templePinch + tempLine;
+                    // Taper lower back occiput cleanly into skull base while keeping front face & maxilla full & solid!
+                    r *= 1.0 - 0.30 * lowerMask * (1.0 - 0.68 * faceMask);
 
-                    // Fierce overhanging supraorbital brow ridge (slants slightly downward toward nose bridge!)
-                    double browU = 0.455 + 0.025 * std::exp(-phi * phi * 18.0);
-                    double brow = std::exp(-std::pow((u - browU) / 0.048, 2.0)) *
-                                  std::exp(-std::pow(phi / 0.68, 2.0)) * 0.145;
+                    // Fierce overhanging supraorbital brow ridge arching over each orbit with glabella dip
+                    double browArch = 0.442 - 0.020 * std::exp(-std::pow((aphi - 0.28) / 0.16, 2.0)) + 0.014 * std::exp(-phi * phi * 28.0);
+                    double brow = std::exp(-std::pow((u - browArch) / 0.040, 2.0)) *
+                                  std::exp(-std::pow(phi / 0.62, 2.0)) * 0.135;
 
-                    // Sharp sculpted zygomatic cheekbones & arches
-                    double cheekL = std::exp(-std::pow((u - 0.635) / 0.068, 2.0) - std::pow((phi - 0.54) / 0.26, 2.0));
-                    double cheekR = std::exp(-std::pow((u - 0.635) / 0.068, 2.0) - std::pow((phi + 0.54) / 0.26, 2.0));
-                    double cheeks = (cheekL + cheekR) * 0.175;
+                    // Deep cavernous squarish-trapezoidal eye sockets (superellipse p=3.2, set cleanly inside brow!)
+                    auto evalOrbitDist = [](double uVal, double phiVal, double signX) -> double {
+                        double dphi = phiVal - signX * 0.285;
+                        double du = uVal - (0.548 + 0.028 * signX * dphi);
+                        double rxO = 0.172;
+                        double ryO = 0.068;
+                        return std::pow(std::pow(std::abs(du / ryO), 3.2) + std::pow(std::abs(dphi / rxO), 3.2), 1.0 / 3.2);
+                    };
+                    double dEyeL = evalOrbitDist(u, phi,  1.0);
+                    double dEyeR = evalOrbitDist(u, phi, -1.0);
+                    double dEyeMin = std::min(dEyeL, dEyeR);
+                    double eyeMask = clamp01(smoothstep(1.06, 0.66, dEyeL) + smoothstep(1.06, 0.66, dEyeR));
+                    // Raised bony orbital rim framing each dark cavity!
+                    double orbitRim = std::exp(-std::pow((dEyeMin - 1.12) / 0.16, 2.0)) * 0.052 * faceMask;
 
-                    // Authentic wide-oval skeletal orbital eye sockets (wider horizontally, slanted slightly down-outward!)
-                    double uEyeL = u - (0.555 + 0.022 * (phi - 0.32));
-                    double uEyeR = u - (0.555 - 0.022 * (phi + 0.32));
-                    double dEyeL = std::hypot(uEyeL / 0.068, (phi - 0.32) / 0.195);
-                    double dEyeR = std::hypot(uEyeR / 0.068, (phi + 0.32) / 0.195);
-                    double eyeMaskL = smoothstep(1.15, 0.55, dEyeL);
-                    double eyeMaskR = smoothstep(1.15, 0.55, dEyeR);
-                    double eyeMask = clamp01(eyeMaskL + eyeMaskR);
+                    // Prominent pinched bony nasal bridge & glabellar root
+                    double nasalBridge = std::exp(-std::pow((u - 0.548) / 0.055, 2.0) - std::pow(phi / 0.072, 2.0)) * 0.125;
 
-                    // Raised bony nasal bridge
-                    double nasalBridge = std::exp(-std::pow((u - 0.565) / 0.06, 2.0) - std::pow(phi / 0.088, 2.0)) * 0.105;
+                    // Sharp inverted-pear piriform nasal cavity with raised bottom anterior nasal spine!
+                    double noseW = lerp(0.042, 0.114, smoothstep(0.60, 0.72, u));
+                    double dNose = std::pow(std::pow(std::abs((u - 0.668) / 0.065), 2.6) + std::pow(std::abs(phi / noseW), 2.6), 1.0 / 2.6);
+                    double noseMask = smoothstep(1.04, 0.54, dNose);
+                    double noseRim = std::exp(-std::pow((dNose - 1.10) / 0.15, 2.0)) * 0.038 * smoothstep(0.56, 0.64, u);
+                    double nasalSpine = std::exp(-std::pow((u - 0.735) / 0.018, 2.0) - std::pow(phi / 0.032, 2.0)) * 0.062;
 
-                    // Sharp inverted-heart piriform nasal cavity
-                    double noseW = lerp(0.055, 0.125, smoothstep(0.62, 0.72, u));
-                    double dNose = std::hypot((u - 0.680) / 0.064, phi / noseW);
-                    double noseMask = smoothstep(1.10, 0.45, dNose);
+                    // Prominent sculpted malar cheekbones & smooth organic infraorbital cheek plane!
+                    double cheekL = std::exp(-std::pow((u - 0.642) / 0.062, 2.0) - std::pow((phi - 0.48) / 0.24, 2.0));
+                    double cheekR = std::exp(-std::pow((u - 0.642) / 0.062, 2.0) - std::pow((phi + 0.48) / 0.24, 2.0));
+                    double cheeks = (cheekL + cheekR) * 0.185;
 
-                    // Protruding alveolar maxilla dental arch
-                    double maxilla = std::exp(-std::pow((u - 0.79) / 0.085, 2.0)) *
-                                     std::exp(-std::pow(phi / 0.40, 2.0)) * 0.135;
+                    double submalarL = std::exp(-std::pow((u - 0.755) / 0.050, 2.0) - std::pow((phi - 0.52) / 0.16, 2.0));
+                    double submalarR = std::exp(-std::pow((u - 0.755) / 0.050, 2.0) - std::pow((phi + 0.52) / 0.16, 2.0));
+                    double submalarHollow = -(submalarL + submalarR) * 0.048;
 
-                    double boneNoise = 0.011 * fbm2D(phi * 4.2, u * 5.2, 3, 661);
-                    double recess = -0.34 * eyeMask - 0.28 * noseMask;
+                    // Broad solid horseshoe maxilla flowing cleanly from cheeks right down into alveolar tooth roots!
+                    double maxillaEnv = std::exp(-std::pow((u - 0.785) / 0.088, 2.0)) *
+                                        std::exp(-std::pow(phi / 0.56, 2.0));
+                    double rootFlutes = 0.012 * std::cos(phi * 28.0) * smoothstep(0.73, 0.80, u) * smoothstep(0.89, 0.83, u) * std::exp(-std::pow(phi / 0.46, 2.0));
+                    double maxilla = maxillaEnv * 0.195 + rootFlutes;
 
-                    double rTot = r + brow + cheeks + nasalBridge + maxilla + recess + boneNoise;
+                    // Osteological surface realism: jagged cranial sutures, weathered bone cracks & porous pitting!
+                    double coronalSuture = std::exp(-std::pow((u - (0.31 + 0.015 * fbm2D(phi * 14.0, 2.0, 3, 512))) / 0.012, 2.0)) *
+                                           smoothstep(0.20, 0.55, aphi) * smoothstep(1.65, 1.25, aphi);
+                    double squamSuture = std::exp(-std::pow((u - (0.50 + 0.04 * std::sin(aphi * 3.0) + 0.014 * fbm2D(phi * 12.0, 7.0, 3, 523))) / 0.011, 2.0)) *
+                                         smoothstep(0.85, 1.15, aphi) * smoothstep(2.10, 1.75, aphi);
+                    double crackField = std::pow(clamp01(ridgedFbm2D(phi * 6.5, u * 8.5, 4, 677)), 3.2);
+                    double bonePits = 0.008 * fbm2D(phi * 9.0, u * 11.0, 4, 661) + 0.006 * fbm2D(phi * 22.0, u * 26.0, 3, 701);
+                    double sutureCarve = -0.024 * (coronalSuture + squamSuture) - 0.016 * crackField * smoothstep(0.32, 0.72, aphi);
+
+                    double recess = -0.44 * eyeMask - 0.36 * noseMask;
+
+                    double rTot = r + brow + orbitRim + cheeks + submalarHollow + nasalBridge + noseRim + nasalSpine + maxilla + recess + bonePits + sutureCarve;
                     double x = rx * st * sp * rTot;
-                    double y = ry * ct * (1.0 + 0.04 * boneNoise);
+                    double y = ry * ct * (1.0 + 0.02 * bonePits);
                     double z = rz * st * cp * rTot;
-                    if (u > 0.80 && cp > 0.2) y = std::max(y, -0.168);
+                    // Smooth cranial base & maxillary palate floor above upper teeth (no hard phi cliff!)
+                    if (u > 0.76) {
+                        double baseFloor = lerp(-0.135, -0.154, faceMask);
+                        y = std::max(y, baseFloor);
+                    }
 
                     size_t idx = static_cast<size_t>(iu * cols + iv);
                     pts[idx] = toSkull({x, y, z});
-                    // Store deep hollow-socket darkness (0 = bone exterior, 1 = pitch-black orbital/nasal void!)
-                    cavity[idx] = clamp01(std::max(eyeMask * 1.15, noseMask * 1.15));
+                    // Deep pitch-black socket & nasal interior + darkened suture fissures
+                    double fissureDark = clamp01((coronalSuture + squamSuture) * 0.55 + crackField * 0.30 * smoothstep(0.35, 0.80, aphi));
+                    cavity[idx] = clamp01(std::max({eyeMask * 1.25, noseMask * 1.25, fissureDark * 0.45}));
                 }
             }
 
@@ -403,40 +505,210 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
             }
         }
 
-        // Dark recessed oral cavity core behind the teeth so the grimacing jaw reads with eerie depth!
-        prim::addEllipsoid(mesh, toSkull({0.0, -0.195, 0.08}),
-                           Vec3(0.085, 0, 0), Vec3(0, 0.055, 0), Vec3(0, 0, 0.065),
-                           6, 8, MAT_BONE, nextPartId++, 1.0);
+        // 2) Internal vertical bony Nasal Septum blade inside the piriform aperture
+        {
+            uint16_t septId = nextPartId++;
+            prim::addBox(mesh, toSkull({0.0, -0.078, 0.160}), {0.008, 0.068, 0.055}, 0.0, MAT_BONE, septId);
+        }
 
-        // Sculpted Hinged Mandible (Lower Jawbone) tucked cleanly under zygomatic arches
-        uint16_t jawId = nextPartId++;
-        prim::addTube(
-            mesh, 22, 10, MAT_BONE, jawId, 0.0,
-            [&](double t) -> Vec3 {
-                double s = -1.0 + 2.0 * t;
-                double ang = s * PI * 0.56;
-                double jawX = 0.136 * std::sin(ang);
-                double jawZ = 0.012 + 0.168 * std::cos(ang);
-                double jawY = lerp(-0.248, -0.092, std::pow(std::abs(s), 2.3));
-                return toSkull({jawX, jawY, jawZ});
-            },
-            [](double t) {
-                double s = std::abs(-1.0 + 2.0 * t);
-                return lerp(0.035, 0.022, s);
-            });
+        // 3) Sculpted 3D Zygomatic Arch Bridges (true undercut gap between cheek & temple!)
+        for (int side = -1; side <= 1; side += 2) {
+            uint16_t zygId = nextPartId++;
+            prim::addTube(
+                mesh, 14, 8, MAT_BONE, zygId, 0.0,
+                [&](double t) -> Vec3 {
+                    double lx = side * (lerp(0.132, 0.172, std::sin(t * PI * 0.72 + 0.15)));
+                    double ly = lerp(-0.072, -0.052, t) + 0.010 * std::sin(t * PI);
+                    double lz = lerp(0.145, -0.025, t);
+                    return toSkull({lx, ly, lz});
+                },
+                [](double t) { return lerp(0.022, 0.015, t); });
+        }
 
-        // Individual sculpted upper & lower teeth
-        uint16_t teethId = nextPartId++;
-        for (int row = 0; row < 2; ++row) {
-            double yTooth = (row == 0) ? -0.175 : -0.214;
-            for (int k = -4; k <= 4; ++k) {
-                double ang = k * 0.165;
-                double tx = 0.094 * std::sin(ang);
-                double tz = 0.085 + 0.094 * std::cos(ang);
-                double h = (std::abs(k) <= 1) ? 0.021 : 0.017;
-                prim::addEllipsoid(mesh, toSkull({tx, yTooth, tz}),
-                                   Vec3(0.010, 0, 0), Vec3(0, h, 0), Vec3(0, 0, 0.009),
-                                   5, 6, MAT_BONE, teethId, 0.0);
+        // 4) Deep pitch-black recessed oral throat cavern behind the open jaws
+        prim::addEllipsoid(mesh, toSkull({0.0, -0.195, 0.055}),
+                           Vec3(0.095, 0, 0), Vec3(0, 0.092, 0), Vec3(0, 0, 0.095),
+                           8, 10, MAT_BONE, nextPartId++, 1.0);
+
+        // 5) 12 Individually Chiseled Upper Teeth seated cleanly along Parabolic Maxillary Dental Arch
+        {
+            uint16_t upTeethId = nextPartId++;
+            for (int i = 0; i < 12; ++i) {
+                double k = (static_cast<double>(i) - 5.5); // -5.5 .. +5.5
+                double ang = k * 0.155;
+                double archRx = 0.090;
+                double archRz = 0.108;
+                double tx = archRx * std::sin(ang);
+                double tz = 0.092 + archRz * std::cos(ang);
+                double ty = -0.146 + 0.014 * std::pow(std::abs(k) / 5.5, 1.6);
+
+                Vec3 outD = normalize(Vec3(std::sin(ang) / archRx, 0.0, std::cos(ang) / archRz));
+                Vec3 downD = normalize(Vec3(0.0, -1.0, 0.14 * std::cos(ang)));
+                Vec3 sideD = normalize(cross(downD, outD));
+
+                double ak = std::abs(k);
+                double halfW  = (ak < 1.0) ? 0.0112 : (ak < 2.0) ? 0.0094 : (ak < 3.0) ? 0.0100 : 0.0106;
+                double crownH = (ak < 1.0) ? 0.034  : (ak < 2.0) ? 0.030  : (ak < 3.0) ? 0.036  : lerp(0.028, 0.019, (ak - 3.0) / 2.5);
+                double halfD  = (ak < 3.0) ? 0.0092 : 0.0125;
+                addSculptedTooth({tx, ty, tz}, outD, sideD, downD, halfW, crownH, halfD, upTeethId);
+            }
+        }
+
+        // 6) Sculpted Hinged Screaming Anatomical Mandible (Ramus + Gonial Angle + Squared Chin + 14 Lower Teeth!)
+        {
+            const Vec3 tmjPivot(0.0, -0.068, -0.016);
+            auto toMandible = [&](const Vec3& mp) -> Vec3 {
+                return toSkull(tmjPivot + rotateX(mp - tmjPivot, jawOpen));
+            };
+
+            uint16_t jawId = nextPartId++;
+
+            // 6a. Sculpted Mandibular Body & Broad Squared Chin (mental protuberance)
+            {
+                const int nu = 36, nv = 16;
+                const int cols = nv + 1, rows = nu + 1;
+                const uint32_t baseIdx = static_cast<uint32_t>(mesh.vertices.size());
+                std::vector<Vec3> pts(static_cast<size_t>(rows * cols));
+
+                for (int iu = 0; iu <= nu; ++iu) {
+                    double t = static_cast<double>(iu) / nu; // 0 = left gonial angle, 0.5 = chin center, 1 = right gonial angle
+                    double s = -1.0 + 2.0 * t;               // -1 .. +1
+                    double as = std::abs(s);
+                    double ang = s * PI * 0.55;
+
+                    // Squared chin flattening in front, sweeping back to gonial angles
+                    double chinSq = 0.012 * std::exp(-std::pow(as / 0.24, 2.0));
+                    double cx = 0.128 * std::sin(ang);
+                    double cz = 0.002 + 0.194 * std::cos(ang) + chinSq;
+                    double cy = lerp(-0.232, -0.186, std::pow(as, 1.8));
+
+                    // Tangent & local frame around mandibular arch
+                    Vec3 outDir = normalize(Vec3(std::sin(ang), 0.0, std::cos(ang)));
+                    Vec3 upDir(0.0, 1.0, 0.0);
+
+                    // Taller at the chin symphysis, sturdy through body
+                    double halfH = lerp(0.044, 0.032, as);
+                    double halfT = lerp(0.024, 0.017, as);
+
+                    for (int iv = 0; iv <= nv; ++iv) {
+                        double v = static_cast<double>(iv) / nv;
+                        double phi = v * TWO_PI;
+                        double cp = std::cos(phi), sp = std::sin(phi);
+                        // Chin mental protuberance flares outward at bottom-front of chin!
+                        double chinFlare = (sp < 0.0 && cp > 0.0) ? (0.014 * std::exp(-std::pow(as / 0.25, 2.0)) * (-sp) * cp) : 0.0;
+                        double boneRough = 0.0038 * fbm2D(s * 10.0, phi * 4.0, 3, 811);
+                        Vec3 mp = Vec3(cx, cy, cz)
+                                  + outDir * (cp * halfT + chinFlare + boneRough)
+                                  + upDir * (sp * halfH);
+                        pts[static_cast<size_t>(iu * cols + iv)] = toMandible(mp);
+                    }
+                }
+                std::vector<Vec3> norms(pts.size(), Vec3(0, 0, 0));
+                for (int iu = 0; iu < nu; ++iu) {
+                    for (int iv = 0; iv < nv; ++iv) {
+                        size_t a = static_cast<size_t>(iu * cols + iv);
+                        size_t b = static_cast<size_t>((iu + 1) * cols + iv);
+                        size_t c = static_cast<size_t>((iu + 1) * cols + (iv + 1));
+                        size_t d = static_cast<size_t>(iu * cols + (iv + 1));
+                        Vec3 n1 = cross(pts[b] - pts[a], pts[c] - pts[a]);
+                        Vec3 n2 = cross(pts[c] - pts[a], pts[d] - pts[a]);
+                        norms[a] += n1 + n2;
+                        norms[b] += n1;
+                        norms[c] += n1 + n2;
+                        norms[d] += n2;
+                    }
+                }
+                for (size_t i = 0; i < pts.size(); ++i) {
+                    mesh.vertices.push_back({pts[i], normalize(norms[i]), 0.0, 0.0, 0.0});
+                }
+                for (int iu = 0; iu < nu; ++iu) {
+                    for (int iv = 0; iv < nv; ++iv) {
+                        uint32_t a = baseIdx + static_cast<uint32_t>(iu * cols + iv);
+                        uint32_t b = baseIdx + static_cast<uint32_t>((iu + 1) * cols + iv);
+                        uint32_t c = baseIdx + static_cast<uint32_t>((iu + 1) * cols + (iv + 1));
+                        uint32_t d = baseIdx + static_cast<uint32_t>(iu * cols + (iv + 1));
+                        mesh.triangles.push_back({a, b, c, MAT_BONE, jawId});
+                        mesh.triangles.push_back({a, c, d, MAT_BONE, jawId});
+                    }
+                }
+            }
+
+            // 6b. Broad Flat Ascending Rami (connecting gonial angles cleanly up to TMJ condyle & coronoid process!)
+            for (int side = -1; side <= 1; side += 2) {
+                const int nu = 12, nv = 12;
+                const int cols = nv + 1, rows = nu + 1;
+                const uint32_t baseIdx = static_cast<uint32_t>(mesh.vertices.size());
+                std::vector<Vec3> pts(static_cast<size_t>(rows * cols));
+                for (int iu = 0; iu <= nu; ++iu) {
+                    double t = static_cast<double>(iu) / nu; // 0 = gonial angle, 1 = TMJ condyle
+                    double rx = side * lerp(0.128, 0.144, t);
+                    double ry = lerp(-0.194, -0.068, t);
+                    double rz = lerp(-0.008, -0.018, t);
+                    double halfW = lerp(0.036, 0.026, t); // broad front-to-back flat ramus plate!
+                    double halfT = 0.012;
+                    for (int iv = 0; iv <= nv; ++iv) {
+                        double phi = TWO_PI * static_cast<double>(iv) / nv;
+                        Vec3 mp(rx + halfT * std::cos(phi), ry, rz + halfW * std::sin(phi));
+                        pts[static_cast<size_t>(iu * cols + iv)] = toMandible(mp);
+                    }
+                }
+                std::vector<Vec3> norms(pts.size(), Vec3(0, 0, 0));
+                for (int iu = 0; iu < nu; ++iu) {
+                    for (int iv = 0; iv < nv; ++iv) {
+                        size_t a = static_cast<size_t>(iu * cols + iv);
+                        size_t b = static_cast<size_t>((iu + 1) * cols + iv);
+                        size_t c = static_cast<size_t>((iu + 1) * cols + (iv + 1));
+                        size_t d = static_cast<size_t>(iu * cols + (iv + 1));
+                        Vec3 n1 = cross(pts[b] - pts[a], pts[c] - pts[a]);
+                        Vec3 n2 = cross(pts[c] - pts[a], pts[d] - pts[a]);
+                        norms[a] += n1 + n2;
+                        norms[b] += n1;
+                        norms[c] += n1 + n2;
+                        norms[d] += n2;
+                    }
+                }
+                for (size_t i = 0; i < pts.size(); ++i) {
+                    mesh.vertices.push_back({pts[i], normalize(norms[i]), 0.0, 0.0, 0.0});
+                }
+                for (int iu = 0; iu < nu; ++iu) {
+                    for (int iv = 0; iv < nv; ++iv) {
+                        uint32_t a = baseIdx + static_cast<uint32_t>(iu * cols + iv);
+                        uint32_t b = baseIdx + static_cast<uint32_t>((iu + 1) * cols + iv);
+                        uint32_t c = baseIdx + static_cast<uint32_t>((iu + 1) * cols + (iv + 1));
+                        uint32_t d = baseIdx + static_cast<uint32_t>(iu * cols + (iv + 1));
+                        mesh.triangles.push_back({a, b, c, MAT_BONE, jawId});
+                        mesh.triangles.push_back({a, c, d, MAT_BONE, jawId});
+                    }
+                }
+            }
+
+            // 6c. 14 Individually Chiseled Lower Teeth seated cleanly on the roaring mandible!
+            uint16_t loTeethId = nextPartId++;
+            for (int i = 0; i < 14; ++i) {
+                double k = (static_cast<double>(i) - 6.5);
+                double ang = k * 0.162;
+                double archRx = 0.088;
+                double archRz = 0.104;
+                double tx = archRx * std::sin(ang);
+                double tz = 0.086 + archRz * std::cos(ang);
+                double ty = -0.194 + 0.012 * std::pow(std::abs(k) / 6.5, 1.7);
+
+                Vec3 mp(tx, ty, tz);
+                Vec3 outM = normalize(Vec3(std::sin(ang) / archRx, 0.0, std::cos(ang) / archRz));
+                Vec3 upM  = normalize(Vec3(0.0, 1.0, 0.10 * std::cos(ang)));
+                Vec3 sideM = normalize(cross(outM, upM));
+
+                // Transform into rotated mandible space inside skull space
+                Vec3 pRot   = tmjPivot + rotateX(mp - tmjPivot, jawOpen);
+                Vec3 outRot = rotateX(outM, jawOpen);
+                Vec3 upRot  = rotateX(upM, jawOpen);
+                Vec3 sideRot = rotateX(sideM, jawOpen);
+
+                double ak = std::abs(k);
+                double halfW  = (ak < 2.0) ? 0.0086 : (ak < 3.0) ? 0.0098 : 0.0108;
+                double crownH = (ak < 2.0) ? 0.030  : (ak < 3.0) ? 0.035  : lerp(0.028, 0.022, (ak - 3.0) / 3.5);
+                double halfD  = (ak < 3.0) ? 0.0088 : 0.0125;
+                addSculptedTooth(pRot, outRot, sideRot, upRot, halfW, crownH, halfD, loTeethId);
             }
         }
     }
@@ -699,21 +971,43 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
         addAnatomicalBone({-1.15, floorY + 0.03, -1.65}, {-0.62, floorY + 0.03, -1.40}, 0.022, 0.017, 0.015, 0.02, {0, 0, 1}, debrisId);
         addAnatomicalBone({ 0.85, floorY + 0.03, -1.95}, { 1.32, floorY + 0.03, -1.55}, 0.020, 0.015, 0.014, 0.02, {0, 0, 1}, debrisId);
         addIronChain({1.85, 1.65, -2.55}, {1.62, 0.15, -2.40}, 0.15, 0.048);
+
+        // In close-up bust mode, add a heavy forged-iron dungeon prisoner collar & hanging chain links on the cervical spine!
+        if (cfg.closeup) {
+            uint16_t collarId = nextPartId++;
+            prim::addTube(
+                mesh, 22, 8, MAT_WROUGHT_IRON, collarId, 0.35,
+                [&](double t) -> Vec3 {
+                    double a = t * TWO_PI;
+                    return toSkel({0.088 * std::cos(a), 2.04 - 0.015 * std::sin(a), 0.02 + 0.082 * std::sin(a)});
+                },
+                [](double) { return 0.018; });
+            addIronChain(toSkel({-0.08, 2.02, 0.04}), toSkel({-0.46, 1.72, -0.18}), 0.10, 0.042);
+        }
     }
 
     // =========================================================================
     // 3. CAMERA, MOODY DARK DUNGEON CHIAROSCURO LIGHTING & MATERIALS
     // =========================================================================
     scene.camera.mode = CameraMode::LookAt;
-    scene.camera.position = {0.0, 0.42, 4.15};
-    scene.camera.target = {-0.04, 0.28, -1.60};
-    scene.camera.up = {0.0, 1.0, 0.0};
-    scene.camera.vFovDeg = 46.0;
-    scene.camera.nearPlane = 0.35;
+    if (cfg.closeup) {
+        // Monumental 3/4 dark-dungeon bust framing: roaring sculpted skull + jaw + cervical spine + clavicles + iron chain
+        scene.camera.position = {-0.04, 0.56, 0.36};
+        scene.camera.target   = {-0.09, 0.54, -0.945};
+        scene.camera.up       = {0.0, 1.0, 0.0};
+        scene.camera.vFovDeg  = 34.0;
+        scene.camera.nearPlane = 0.20;
+    } else {
+        scene.camera.position = {0.0, 0.42, 4.15};
+        scene.camera.target   = {-0.04, 0.28, -1.60};
+        scene.camera.up       = {0.0, 1.0, 0.0};
+        scene.camera.vFovDeg  = 46.0;
+        scene.camera.nearPlane = 0.35;
+    }
 
-    const Vec3 torchLightPos = torchFlamePos + Vec3(-0.08, 0.08, 0.12);
-    const Vec3 windowLightPos(-0.68, 1.85, -3.55);
-    const Vec3 moonRimDir = normalize(Vec3(-0.55, 0.72, -0.42));
+    const Vec3 torchLightPos = cfg.closeup ? Vec3(-0.74, 1.12, 0.88) : (torchFlamePos + Vec3(-0.08, 0.08, 0.12));
+    const Vec3 windowLightPos = cfg.closeup ? Vec3(0.95, 0.85, -1.65) : Vec3(-0.68, 1.85, -3.55);
+    const Vec3 moonRimDir = cfg.closeup ? normalize(Vec3(0.75, 0.35, -0.55)) : normalize(Vec3(-0.55, 0.72, -0.42));
 
     scene.lights = {
         {LightType::Point,       torchLightPos,  3.10, 0.18, 0.16, 0.55, 1.0},
@@ -724,13 +1018,13 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
     scene.engraving.drawBorder = cfg.drawBorder;
     scene.engraving.contourBoundary = 0.0;
     scene.engraving.contourOverlap = 0.0;
-    scene.engraving.aoRadiusMin = 5.0;
-    scene.engraving.aoRadiusMax = 44.0;
+    scene.engraving.aoRadiusMin = cfg.closeup ? 4.0 : 5.0;
+    scene.engraving.aoRadiusMax = cfg.closeup ? 52.0 : 44.0;
     scene.engraving.aoSamples = 18;
-    scene.engraving.aoStrength = 0.82;
+    scene.engraving.aoStrength = cfg.closeup ? 0.86 : 0.82;
     scene.engraving.aoScaleWithDepth = true;
-    scene.engraving.sCurveStrength = 0.48;
-    scene.engraving.toneGamma = 1.12;
+    scene.engraving.sCurveStrength = cfg.closeup ? 0.56 : 0.48;
+    scene.engraving.toneGamma = cfg.closeup ? 1.14 : 1.12;
 
     auto dungeonColorRamp = [](double t, double warmth = 0.5) -> Vec3 {
         double g = std::pow(clamp01(t), 1.12);
@@ -747,11 +1041,27 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
         return lerp(c3, c4, (c - 0.80) / 0.20);
     };
 
+    const bool isCloseup = cfg.closeup;
     auto evalDungeonLights = [=](const Vec3& wp, const Vec3& N, const Vec3& viewDir) {
         struct DL { double torchDiff, torchSpec, moonDiff, rim; };
         Vec3 toT = torchLightPos - wp;
         double dT = toT.length();
         Vec3 lT = toT / std::max(0.15, dT);
+
+        if (isCloseup) {
+            // Fierce Marathon front-left chiaroscuro key: illuminates forehead, brow, nose, both cheekbones,
+            // maxilla, teeth & chin cleanly while plunging the right temple & back skull into dark void!
+            double attT = 1.0 / (1.0 + 0.10 * dT * dT);
+            double ndl = dot(N, lT);
+            double tDiff = std::pow(clamp01((ndl + 0.14) / 1.14), 1.08) * attT * 1.32;
+            double tSpec = std::pow(clamp01(dot(N, normalize(lT + viewDir))), 24.0) * attT * 0.32;
+            // Subtle grazing rim strictly on fractured dark right temple
+            double mDiff = std::pow(clamp01(dot(N, moonRimDir)), 3.2) * 0.18;
+            double fresnel = std::pow(1.0 - clamp01(dot(N, viewDir)), 3.2);
+            double rim = fresnel * (0.03 + 0.34 * clamp01(tDiff) + 0.12 * mDiff);
+            return DL{tDiff, tSpec, mDiff, rim};
+        }
+
         // Tighter chiaroscuro torch falloff so the dungeon feels truly dark & brooding!
         double attT = 1.0 / (1.0 + 0.42 * dT * dT);
         double tDiff = clamp01((dot(N, lT) + 0.18) / 1.18) * attT * 2.95;
@@ -771,24 +1081,40 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
 
     scene.materials.resize(7);
 
-    // Aged Ivory Skeleton Bone — deep hollow pitch-black orbits & gleaming torchlit bone!
+    // Aged Ivory Skeleton Bone — deep hollow pitch-black orbits, porous weathered micro-relief & sculpted chiaroscuro!
     scene.materials[MAT_BONE].name = "skeleton_bone";
     scene.materials[MAT_BONE].customShader = [=](const SurfaceEvalInput& in, const std::vector<Light>&) {
         double socketDark = clamp01(in.extra);
-        if (socketDark > 0.65) {
-            // Deep hollow eye orbits, nasal cavity & oral void -> velvety pitch-black abyss!
-            double voidTone = lerp(0.06, 0.005, smoothstep(0.65, 0.92, socketDark));
-            return SurfaceEvalOutput{voidTone, Vec3(0.02, 0.015, 0.025), 0.0, false};
+        if (socketDark > 0.62) {
+            // Deep hollow eye orbits, piriform nasal cavity & roaring oral abyss -> true pitch black!
+            double voidTone = lerp(0.035, 0.001, smoothstep(0.62, 0.90, socketDark));
+            return SurfaceEvalOutput{voidTone, Vec3(0.01, 0.008, 0.012), 0.0, false};
         }
-        double pore = 0.042 * fbm2D(in.worldPos.x * 16.0, in.worldPos.y * 16.0 + in.worldPos.z * 8.0, 3, 733);
-        auto L = evalDungeonLights(in.worldPos, in.normal, in.viewDir);
-        double lit = 0.11 + L.torchDiff * 0.96 + L.moonDiff * 0.62 + L.torchSpec * 0.28 + L.rim * 0.56;
-        double tone = clamp01((lit + pore) * lerp(0.16, 1.08, in.ao) * (1.0 - 0.92 * socketDark));
-        if (in.overlapDz > 0.04) {
-            tone = clamp01(tone + 0.12);
+        // Fine osteological pitting & weathered bone micro-normal perturbation
+        double pore1 = fbm2D(in.worldPos.x * 26.0 + in.worldPos.z * 18.0, in.worldPos.y * 28.0, 4, 733);
+        double crack = std::pow(clamp01(ridgedFbm2D(in.worldPos.x * 16.0 + in.worldPos.z * 14.0, in.worldPos.y * 18.0, 3, 757)), 2.6);
+        Vec3 Np = normalize(in.normal + Vec3(0.08 * pore1, 0.09 * crack - 0.05 * pore1, 0.07 * pore1));
+
+        auto L = evalDungeonLights(in.worldPos, isCloseup ? Np : in.normal, in.viewDir);
+        double tone = 0.0;
+        if (isCloseup) {
+            // Heroic focus on the skull; gracefully darken clavicles & ribs at bottom edge into brooding dungeon shadow
+            double torsoFade = lerp(0.46, 1.0, smoothstep(0.10, 0.38, in.worldPos.y));
+            double lit = 0.014 + L.torchDiff * 0.96 + L.moonDiff * 0.45 + L.torchSpec * 0.28 + L.rim * 0.36;
+            // Cracked crimson-on-black bone fissures pop subtly on the dark shadowed side of the skull
+            double shadowSide = 1.0 - clamp01(L.torchDiff * 1.4);
+            double microTex = 0.045 * pore1 + (0.05 + 0.17 * shadowSide) * crack;
+            tone = clamp01((lit + microTex) * torsoFade * lerp(0.08, 1.06, in.ao) * (1.0 - 0.96 * socketDark));
+        } else {
+            double pore = 0.042 * pore1;
+            double lit = 0.11 + L.torchDiff * 0.96 + L.moonDiff * 0.62 + L.torchSpec * 0.28 + L.rim * 0.56;
+            tone = clamp01((lit + pore) * lerp(0.16, 1.08, in.ao) * (1.0 - 0.92 * socketDark));
+            if (in.overlapDz > 0.04) {
+                tone = clamp01(tone + 0.12);
+            }
         }
         double warmth = clamp01(L.torchDiff / (L.torchDiff + L.moonDiff + 0.15));
-        Vec3 col = lerp(Vec3(0.06, 0.05, 0.07), Vec3(0.98, 0.94, 0.84), tone);
+        Vec3 col = lerp(Vec3(0.04, 0.03, 0.05), Vec3(0.98, 0.94, 0.84), tone);
         col = lerp(col, dungeonColorRamp(tone, warmth), 0.38);
         return SurfaceEvalOutput{tone, col, warmth, false};
     };
@@ -806,8 +1132,15 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
         Vec3 N = normalize(in.normal + Vec3(0.0, 0.15 * grain, 0.12 * grain));
 
         auto L = evalDungeonLights(in.worldPos, N, in.viewDir);
-        double lit = 0.012 + L.torchDiff * 0.34 + L.moonDiff * 0.20 + L.rim * 0.12;
-        double tone = clamp01((lit + mortar * 0.48 + grain * 0.55) * lerp(0.18, 1.0, in.ao));
+        double tone = 0.0;
+        if (isCloseup) {
+            // Keep background dungeon stonework plunged in deep brooding obsidian-black shadow!
+            double lit = 0.002 + L.torchDiff * 0.07 + L.moonDiff * 0.03;
+            tone = clamp01((lit + mortar * 0.22 + grain * 0.26) * lerp(0.08, 0.78, in.ao));
+        } else {
+            double lit = 0.012 + L.torchDiff * 0.34 + L.moonDiff * 0.20 + L.rim * 0.12;
+            tone = clamp01((lit + mortar * 0.48 + grain * 0.55) * lerp(0.18, 1.0, in.ao));
+        }
         double warmth = clamp01(L.torchDiff / (L.torchDiff + L.moonDiff + 0.15));
         return SurfaceEvalOutput{tone, dungeonColorRamp(tone, warmth), warmth, false};
     };
@@ -822,6 +1155,7 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
         auto L = evalDungeonLights(in.worldPos, in.normal, in.viewDir);
         double underSkel = std::exp(-std::hypot(in.worldPos.x + 0.08, in.worldPos.z + 1.05) * 1.85);
         double lit = (0.012 + L.torchDiff * 0.30 + L.moonDiff * 0.20 + L.torchSpec * 0.16) * (1.0 - 0.58 * underSkel);
+        if (isCloseup) lit *= 0.18;
         double tone = clamp01((lit + mortar * 0.45 + grime * 0.45) * lerp(0.20, 1.0, in.ao));
         double warmth = clamp01(L.torchDiff / (L.torchDiff + L.moonDiff + 0.15));
         return SurfaceEvalOutput{tone, dungeonColorRamp(tone, warmth), warmth, false};
@@ -861,10 +1195,11 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
     scene.materials[MAT_WINDOW_MOON].customShader = [=](const SurfaceEvalInput& in, const std::vector<Light>&) {
         double cloud = 0.5 + 0.5 * fbm2D(in.worldPos.x * 3.0, in.worldPos.y * 3.0, 3, 991);
         double tone = clamp01(0.76 + 0.24 * cloud);
+        if (isCloseup) tone *= 0.14;
         return SurfaceEvalOutput{tone, Vec3(0.84, 0.89, 0.96) * tone, 0.0, true};
     };
 
-    // 4. Subtle Volumetric Torch Halo & Slanted Dusty Moonbeam Shaft Overlay
+    // 4. Atmospheric Halo & Volumetric Lighting Overlay
     struct DustMote { double nx, ny, rad, inten; };
     std::vector<DustMote> motes;
     {
@@ -879,6 +1214,24 @@ inline Scene buildDungeonSkeletonScene(const DungeonConfig& cfg = {}) {
                               double tone, const Vec3& color, bool colorMode) -> std::pair<double, Vec3> {
         double outTone = tone;
         Vec3 outCol = color;
+
+        if (isCloseup) {
+            // Broad, organically feathered glowing red-wave halo bleeding off the left margin behind the skull
+            // and dissolving smoothly through crimson stipple into pitch black at the top, bottom & right!
+            if (depth > 1.72) {
+                double dHalo = std::hypot((nx + 0.78) * 0.72, (ny + 0.04) * 0.56);
+                double mist = 0.045 * fbm2D(nx * 2.5, ny * 2.5, 3, 419);
+                double halo = 0.74 * std::exp(-dHalo * 1.65) + 0.16 * std::exp(-dHalo * 0.80);
+                double sideFade = smoothstep(0.28, -0.78, nx);
+                double vertFade = smoothstep(1.12, 0.22, std::abs(ny + 0.05));
+                double glow = clamp01((halo + mist) * sideFade * vertFade);
+                outTone = clamp01(outTone + glow);
+                if (colorMode) {
+                    outCol = lerp(outCol, dungeonColorRamp(outTone, 1.0), clamp01(glow * 1.2));
+                }
+            }
+            return {outTone, outCol};
+        }
 
         // Soft glowing volumetric halo right around the torch flame on the right wall (~nx=0.61, ny=0.19)
         double dTorch = std::hypot(nx - 0.62, (ny - 0.19) * 1.25);

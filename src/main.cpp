@@ -38,6 +38,7 @@ struct CliConfig {
     std::string paletteName;
     bool serpentine = true;
     bool glitchAccents = true;
+    bool closeup = false;
 };
 
 void printUsage(const char* prog) {
@@ -62,6 +63,7 @@ void printUsage(const char* prog) {
         << "Scene & Framing Controls:\n"
         << "  --yaw <deg>               [obj] Rotate model around vertical Y axis in degrees\n"
         << "  --pitch <deg>             [obj] Tilt model around horizontal X axis in degrees\n"
+        << "  --closeup                 [dungeon] Heroic dramatic close-up bust & skull framing\n"
         << "  --border / --no-border    Force archival double-ruled engraving plate border on/off\n"
         << "  --openness <val>          [flower] Bloom openness 0.75-1.15 (default: 1.0)\n"
         << "  --seed <n>                Deterministic procedural geometry seed\n"
@@ -119,6 +121,8 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.serpentine = false;
         } else if (arg == "--no-glitch") {
             cfg.glitchAccents = false;
+        } else if (arg == "--closeup") {
+            cfg.closeup = true;
         } else if (arg == "--dither") {
             cfg.ditherName = needVal(arg);
             if (cfg.ditherName == "atkinson") cfg.dither = super_dither::DitherMethod::Atkinson;
@@ -216,6 +220,7 @@ int main(int argc, char** argv) {
         super_dither::scenes::DungeonConfig dcfg;
         dcfg.seed = cfg.seed.value_or(13472026ULL);
         dcfg.drawBorder = cfg.drawBorder.value_or(true);
+        dcfg.closeup = cfg.closeup;
         scene = super_dither::scenes::buildDungeonSkeletonScene(dcfg);
     }
 

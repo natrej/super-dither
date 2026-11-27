@@ -34,7 +34,7 @@ make
 ./super-dither --scene dungeon -o dungeon_etching.png --dither atkinson --palette etching --dpi 300 --dot-scale 2
 
 # Skeleton in a Dark Dungeon — Marathon topographic scanline modulation (crimson/red/white)
-./super-dither --scene dungeon -o dungeon_marathon.png --dither modulation --palette marathon --no-border --dpi 300 --dot-scale 2
+./super-dither --scene dungeon --closeup -o dungeon_marathon.png --dither modulation --palette marathon --no-border --dpi 300 --dot-scale 2
 ```
 
 ### Render Any External `.obj` 3D Model
@@ -60,6 +60,7 @@ make
 | `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `moonlight`, `etching`, `obsidian`, `brimstone`, `sanguine`, `marathon` |
 | `--gamma <val>` | `1.0` | Pre-dither tonal gamma curve |
 | `--yaw <deg>` / `--pitch <deg>` | `0` | `[obj]` Model rotation around Y / X axes |
+| `--closeup` | off | `[dungeon]` Heroic close-up screaming skull & chained dungeon bust framing |
 | `--border` / `--no-border` | scene default | Enable or disable double-ruled archival plate frame |
 | `--no-glitch` | off | `[modulation]` Disable geometric Marathon red edge-accent markers |
 | `--openness <val>` | `1.0` | `[flower]` Petal bloom openness factor (`0.75`–`1.15`) |
