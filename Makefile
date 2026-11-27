@@ -1,0 +1,26 @@
+CXX := g++
+CXXFLAGS := -std=c++20 -O3 -march=native -fopenmp -Wall -Wextra -Wpedantic
+LDFLAGS := -lz -fopenmp
+
+TARGET := super-dither
+SRC := src/main.cpp
+HEADERS := src/math3d.hpp src/dither.hpp src/png_writer.hpp src/scene_flower.hpp src/scene_hell.hpp
+
+.PHONY: all clean examples
+
+all: $(TARGET)
+
+$(TARGET): $(SRC) $(HEADERS)
+	$(CXX) $(CXXFLAGS) $(SRC) -o $(TARGET) $(LDFLAGS)
+
+examples: $(TARGET)
+	mkdir -p examples
+	./$(TARGET) --scene flower -o examples/flower_ink_atkinson_300dpi.png --dither atkinson --palette ink --dpi 300 --dot-scale 2
+	./$(TARGET) --scene flower -o examples/flower_risograph_jjn_300dpi.png --dither jjn --palette risograph --dpi 300 --dot-scale 2
+	./$(TARGET) --scene flower -o examples/flower_noir_atkinson_300dpi.png --dither atkinson --palette noir --dpi 300 --dot-scale 2
+	./$(TARGET) --scene hell -o examples/hell_brimstone_jjn_300dpi.png --dither jjn --palette brimstone --dpi 300 --dot-scale 2
+	./$(TARGET) --scene hell -o examples/hell_etching_atkinson_300dpi.png --dither atkinson --palette etching --dpi 300 --dot-scale 2
+	./$(TARGET) --scene hell -o examples/hell_obsidian_atkinson_300dpi.png --dither atkinson --palette obsidian --dpi 300 --dot-scale 2
+
+clean:
+	rm -f $(TARGET)

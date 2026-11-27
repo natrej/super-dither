@@ -1,0 +1,5 @@
+super-dither
+*.o
+*.d
+output/
+.DS_Store
