@@ -6,7 +6,7 @@ TARGET := super-dither
 SRC := src/main.cpp
 HEADERS := src/math3d.hpp src/scene.hpp src/mesh_primitives.hpp src/renderer.hpp \
            src/dither.hpp src/png_writer.hpp src/obj_loader.hpp \
-           src/scenes/flower_scene.hpp src/scenes/hell_scene.hpp
+           src/scenes/flower_scene.hpp src/scenes/hell_scene.hpp src/scenes/moon_sea_scene.hpp
 
 .PHONY: all clean examples
 
@@ -23,6 +23,9 @@ examples: $(TARGET)
 	./$(TARGET) --scene hell -o examples/hell_brimstone_jjn_300dpi.png --dither jjn --palette brimstone --dpi 300 --dot-scale 2
 	./$(TARGET) --scene hell -o examples/hell_etching_atkinson_300dpi.png --dither atkinson --palette etching --dpi 300 --dot-scale 2
 	./$(TARGET) --scene hell -o examples/hell_obsidian_atkinson_300dpi.png --dither atkinson --palette obsidian --dpi 300 --dot-scale 2
+	./$(TARGET) --scene moon -o examples/moon_cobalt_atkinson_300dpi.png --dither atkinson --palette cobalt --dpi 300 --dot-scale 2
+	./$(TARGET) --scene moon -o examples/moon_moonlight_jjn_300dpi.png --dither jjn --palette moonlight --dpi 300 --dot-scale 2
+	./$(TARGET) --scene moon -o examples/moon_obsidian_atkinson_300dpi.png --dither atkinson --palette obsidian --dpi 300 --dot-scale 2
 
 clean:
 	rm -f $(TARGET)

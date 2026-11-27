@@ -40,7 +40,8 @@ enum class PalettePreset {
     Etching,   // 1-bit engraving charcoal ink on parchment (hell default)
     Obsidian,  // 1-bit bone-ivory on pitch obsidian
     Brimstone, // 7-color infernal risograph
-    Sanguine   // 1-bit antique crimson ink on parchment
+    Sanguine,  // 1-bit antique crimson ink on parchment
+    Moonlight  // 7-color nocturnal shin-hanga indigo & lunar pearl
 };
 
 inline bool isDarkBackgroundPalette(PalettePreset preset) {
@@ -48,7 +49,9 @@ inline bool isDarkBackgroundPalette(PalettePreset preset) {
 }
 
 inline bool isMultiColorPalette(PalettePreset preset) {
-    return preset == PalettePreset::Risograph || preset == PalettePreset::Brimstone;
+    return preset == PalettePreset::Risograph ||
+           preset == PalettePreset::Brimstone ||
+           preset == PalettePreset::Moonlight;
 }
 
 struct RGB8 {
@@ -120,6 +123,16 @@ inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
                 {236, 116, 34},
                 {244, 190, 74},
                 {247, 241, 226}
+            };
+        case PalettePreset::Moonlight:
+            return {
+                {9, 14, 26},      // abyssal midnight navy
+                {21, 37, 68},     // deep Prussian indigo
+                {46, 76, 116},    // twilight slate blue
+                {98, 136, 170},   // silvery sea-mist blue
+                {168, 194, 214},  // pale lunar silver
+                {242, 214, 146},  // warm ship-lantern gold
+                {246, 242, 231}   // moonlit pearl / archival paper
             };
     }
     return {{20, 19, 24}, {245, 241, 232}};

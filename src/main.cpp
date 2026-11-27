@@ -5,6 +5,7 @@
 #include "scene.hpp"
 #include "scenes/flower_scene.hpp"
 #include "scenes/hell_scene.hpp"
+#include "scenes/moon_sea_scene.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -42,7 +43,7 @@ void printUsage(const char* prog) {
         << "super-dither — Unified High-DPI Procedural 3D & OBJ Dithered Engraving Renderer (C++20)\n\n"
         << "Usage: " << prog << " [options]\n\n"
         << "Subject Selection:\n"
-        << "  -s, --scene <name>        Built-in procedural scene: flower | hell (default: flower)\n"
+        << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon (default: flower)\n"
         << "  --obj <path.obj>          Load any external Wavefront .obj 3D model\n\n"
         << "Output & Dithering:\n"
         << "  -o, --output <path>       Output PNG path (default: <subject>.png)\n"
@@ -51,7 +52,7 @@ void printUsage(const char* prog) {
         << "  --dpi <n>                 PNG pHYs print DPI metadata (default: 300)\n"
         << "  --dot-scale <n>           Dither dot block size in pixels (default: 2)\n"
         << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 (default: atkinson)\n"
-        << "  --palette <preset>        ink | noir | cobalt | risograph |\n"
+        << "  --palette <preset>        ink | noir | cobalt | risograph | moonlight |\n"
         << "                            etching | obsidian | brimstone | sanguine\n"
         << "  --gamma <val>             Pre-dither tonal gamma adjustment (default: 1.0)\n"
         << "  --no-serpentine           Disable alternating serpentine error diffusion\n\n"
@@ -80,8 +81,8 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             return false;
         } else if (arg == "-s" || arg == "--scene") {
             cfg.sceneName = needVal(arg);
-            if (cfg.sceneName != "flower" && cfg.sceneName != "hell") {
-                std::cerr << "Error: unknown scene '" << cfg.sceneName << "' (expected flower | hell)\n";
+            if (cfg.sceneName != "flower" && cfg.sceneName != "hell" && cfg.sceneName != "moon") {
+                std::cerr << "Error: unknown scene '" << cfg.sceneName << "' (expected flower | hell | moon)\n";
                 std::exit(1);
             }
         } else if (arg == "--obj") {
@@ -133,6 +134,7 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             else if (cfg.paletteName == "obsidian") cfg.palette = super_dither::PalettePreset::Obsidian;
             else if (cfg.paletteName == "brimstone") cfg.palette = super_dither::PalettePreset::Brimstone;
             else if (cfg.paletteName == "sanguine") cfg.palette = super_dither::PalettePreset::Sanguine;
+            else if (cfg.paletteName == "moonlight") cfg.palette = super_dither::PalettePreset::Moonlight;
             else {
                 std::cerr << "Error: unknown palette '" << cfg.paletteName << "'\n";
                 std::exit(1);
@@ -156,6 +158,9 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
         if (!isObj && cfg.sceneName == "hell") {
             cfg.palette = super_dither::PalettePreset::Etching;
             cfg.paletteName = "etching";
+        } else if (!isObj && cfg.sceneName == "moon") {
+            cfg.palette = super_dither::PalettePreset::Cobalt;
+            cfg.paletteName = "cobalt";
         } else {
             cfg.palette = super_dither::PalettePreset::Ink;
             cfg.paletteName = "ink";
@@ -189,11 +194,16 @@ int main(int argc, char** argv) {
         fcfg.bloomOpenness = cfg.openness;
         fcfg.drawBorder = cfg.drawBorder.value_or(false);
         scene = super_dither::scenes::buildFlowerScene(fcfg);
-    } else {
+    } else if (cfg.sceneName == "hell") {
         super_dither::scenes::HellConfig hcfg;
         hcfg.seed = cfg.seed.value_or(6662026ULL);
         hcfg.drawBorder = cfg.drawBorder.value_or(true);
         scene = super_dither::scenes::buildHellScene(hcfg);
+    } else {
+        super_dither::scenes::MoonSeaConfig mcfg;
+        mcfg.seed = cfg.seed.value_or(18182026ULL);
+        mcfg.drawBorder = cfg.drawBorder.value_or(true);
+        scene = super_dither::scenes::buildMoonSeaScene(mcfg);
     }
 
     const auto tScene = std::chrono::steady_clock::now();

@@ -4,9 +4,9 @@ A self-contained **C++20 high-DPI 3D engraving & dithering engine** for generati
 
 ## Gallery (2400 × 3000 px @ 300 DPI)
 
-| Botanical Flower (Atkinson / Ink) | Botanical Flower (JJN / Risograph) | Hell / Inferno (Atkinson / Etching) | Hell / Inferno (JJN / Brimstone) |
-| :---: | :---: | :---: | :---: |
-| ![Flower Ink](examples/flower_ink_atkinson_300dpi.png) | ![Flower Risograph](examples/flower_risograph_jjn_300dpi.png) | ![Hell Etching](examples/hell_etching_atkinson_300dpi.png) | ![Hell Brimstone](examples/hell_brimstone_jjn_300dpi.png) |
+| Flower (Atkinson / Ink) | Flower (JJN / Risograph) | Hell (Atkinson / Etching) | Hell (JJN / Brimstone) | Moon & Sea (Atkinson / Cobalt) | Moon & Sea (JJN / Moonlight) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| ![Flower Ink](examples/flower_ink_atkinson_300dpi.png) | ![Flower Risograph](examples/flower_risograph_jjn_300dpi.png) | ![Hell Etching](examples/hell_etching_atkinson_300dpi.png) | ![Hell Brimstone](examples/hell_brimstone_jjn_300dpi.png) | ![Moon Cobalt](examples/moon_cobalt_atkinson_300dpi.png) | ![Moon Moonlight](examples/moon_moonlight_jjn_300dpi.png) |
 
 ## Build
 
@@ -30,8 +30,11 @@ make
 # Hell / Inferno — 7-color Brimstone risograph (Jarvis-Judice-Ninke)
 ./super-dither --scene hell -o hell_brimstone.png --dither jjn --palette brimstone --dpi 300 --dot-scale 2
 
-# Hell / Inferno — 1-bit Gustave Doré archival etching (Atkinson)
-./super-dither --scene hell -o hell_etching.png --dither atkinson --palette etching --dpi 300 --dot-scale 2
+# Moon Over the Sea — Prussian blue cobalt engraving (Atkinson)
+./super-dither --scene moon -o moon_cobalt.png --dither atkinson --palette cobalt --dpi 300 --dot-scale 2
+
+# Moon Over the Sea — 7-color nocturnal shin-hanga moonlight (Jarvis-Judice-Ninke)
+./super-dither --scene moon -o moon_moonlight.png --dither jjn --palette moonlight --dpi 300 --dot-scale 2
 ```
 
 ### Render Any External `.obj` 3D Model
@@ -46,7 +49,7 @@ make
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-s, --scene <name>` | `flower` | Built-in procedural scene: `flower` or `hell` |
+| `-s, --scene <name>` | `flower` | Built-in procedural scene: `flower`, `hell`, or `moon` |
 | `--obj <path.obj>` | — | Render any external Wavefront `.obj` 3D mesh |
 | `-o, --output <path>` | `<subject>.png` | Output PNG filepath |
 | `-w, --width <px>` | `2400` | Output image width in pixels |
@@ -54,7 +57,7 @@ make
 | `--dpi <n>` | `300` | Physical DPI written to the PNG `pHYs` chunk |
 | `--dot-scale <n>` | `2` | Crisp dither dot block size in pixels (`1` = native 1px stipple) |
 | `--dither <mode>` | `atkinson` | `atkinson`, `floyd`, `jjn`, `stucki`, or `bayer8` |
-| `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `etching`, `obsidian`, `brimstone`, `sanguine` |
+| `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `moonlight`, `etching`, `obsidian`, `brimstone`, `sanguine` |
 | `--gamma <val>` | `1.0` | Pre-dither tonal gamma curve |
 | `--yaw <deg>` / `--pitch <deg>` | `0` | `[obj]` Model rotation around Y / X axes |
 | `--border` / `--no-border` | scene default | Enable or disable double-ruled archival plate frame |
