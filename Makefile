@@ -5,8 +5,8 @@ LDFLAGS := -lz -fopenmp
 TARGET := super-dither
 SRC := src/main.cpp
 HEADERS := src/math3d.hpp src/scene.hpp src/mesh_primitives.hpp src/renderer.hpp \
-           src/dither.hpp src/png_writer.hpp src/obj_loader.hpp src/image_loader.hpp \
-           src/prompt_gen.hpp \
+           src/dither.hpp src/png_writer.hpp src/gif_writer.hpp src/obj_loader.hpp \
+           src/image_loader.hpp src/prompt_gen.hpp \
            src/scenes/flower_scene.hpp src/scenes/hell_scene.hpp \
            src/scenes/moon_sea_scene.hpp src/scenes/dungeon_skeleton_scene.hpp
 

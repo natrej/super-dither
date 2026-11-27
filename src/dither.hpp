@@ -72,13 +72,22 @@ struct RgbImage8 {
     std::vector<uint8_t> pixels; // RGB8 row-major (width * height * 3)
 };
 
+struct IndexedImage8 {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> indices; // palette index row-major (width * height)
+};
+
 struct DitherOptions {
     DitherMethod method = DitherMethod::Atkinson;
     PalettePreset palette = PalettePreset::Ink;
-    int dotScale = 2;       // 1 = native 1px dots, 2 = crisp 2x2 micro-stipple at 300+ DPI
-    bool serpentine = true; // alternating scanlines eliminate directional worms
-    double gamma = 1.0;     // tonal adjustment prior to dithering
-    bool glitchAccents = true; // geometric graphic-red block markers in Marathon modulation mode
+    int dotScale = 2;          // 1 = native 1px dots, 2 = crisp 2x2 micro-stipple at 300+ DPI
+    bool serpentine = true;    // alternating scanlines eliminate directional worms
+    double gamma = 1.0;        // tonal adjustment prior to dithering
+    bool glitchAccents = true; // geometric HUD edge-accent markers in modulation mode
+    double animPhase = 0.0;    // [0, 1) seamless periodic loop phase for animated GIFs
+    int animFrame = 0;         // discrete frame index for deterministic HUD accent flicker
+    bool animated = false;     // enable periodic CRT wave scroll, shimmer & HUD flicker
 };
 
 inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
@@ -155,7 +164,7 @@ inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
     return {{20, 19, 24}, {245, 241, 232}};
 }
 
-inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt) {
+inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherOptions& opt) {
     const int W = src.width;
     const int H = src.height;
     const int dot = std::max(1, opt.dotScale);
@@ -320,7 +329,9 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
 
         // 2. Flowing Topographic Rutt-Etra Ribbon Modulation + Pure Gritty Bayer Shadows
         const double pitch = std::max(5.2, static_cast<double>(gh) / 142.0);
-        const double warpAmp = 4.65; // dramatic sweeping contour curves without folding into bullseye rings
+        const double animTheta = 6.283185307179586 * opt.animPhase;
+        const double warpAmp = 4.65 * (opt.animated ? (1.0 + 0.14 * std::sin(animTheta)) : 1.0);
+        const double scrollShift = opt.animated ? (2.0 * opt.animPhase) : 0.0; // exact 2-pitch seamless loop!
         const double rippleFreq = 6.283185307179586 / std::max(40.0, static_cast<double>(gw) * 0.11);
 
         auto sstep = [](double e0, double e1, double x) -> double {
@@ -331,7 +342,7 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
             return a + (b - a) * t;
         };
 
-        // Crisp 4x4 diagonal halftone matrix to pair with Bayer 8x8 for dark bone stipple
+        // Crisp 4x4 diagonal halftone matrix to pair with Bayer 8x8 for dark shadow stipple
         static constexpr int diag4[4][4] = {
             { 0,  8,  2, 10},
             {12,  4, 14,  6},
@@ -341,6 +352,9 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
 
         for (int y = 0; y < gh; ++y) {
             size_t row = static_cast<size_t>(y) * static_cast<size_t>(gw);
+            double crtSweep = opt.animated
+                ? (0.018 * std::sin(animTheta) + 0.014 * std::sin(2.0 * animTheta - static_cast<double>(y) * 0.020))
+                : 0.0;
             for (int x = 0; x < gw; ++x) {
                 size_t idx = row + static_cast<size_t>(x);
                 if (cellMask[idx] == 0) {
@@ -348,16 +362,17 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                     continue;
                 }
 
-                double L = static_cast<double>(luma[idx]);
+                double L = std::clamp(static_cast<double>(luma[idx]) + crtSweep, 0.0, 1.0);
                 // Smooth displacement heightfield keeps ribbon waves silky & unbroken while L preserves micro-detail
                 double Ls = static_cast<double>(smooth2[idx]);
                 double bayer = (bayer8[y & 7][x & 7] + 0.5) / 64.0;
                 double d4 = (diag4[y & 3][x & 3] + 0.5) / 16.0;
                 double ditherT = 0.65 * bayer + 0.35 * d4;
 
-                // Topographic Rutt-Etra wave phase: bright 3D ridges sweep ribbons smoothly upward
-                double ripple = 0.14 * std::sin(static_cast<double>(x) * rippleFreq + Ls * 2.5);
-                double phase = (static_cast<double>(y) / pitch) + warpAmp * Ls + ripple;
+                // Topographic Rutt-Etra wave phase: bright 3D ridges sweep ribbons smoothly upward + seamless CRT drift
+                double rippleAmp = opt.animated ? 0.22 : 0.14;
+                double ripple = rippleAmp * std::sin(static_cast<double>(x) * rippleFreq + Ls * 2.5 - animTheta);
+                double phase = (static_cast<double>(y) / pitch) + warpAmp * Ls + ripple - scrollShift;
                 double wave = 0.5 + 0.5 * std::cos(phase * 6.283185307179586);
 
                 if (opt.palette == PalettePreset::Marathon) {
@@ -399,6 +414,65 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                             indices[idx] = 2; // saturated Marathon signal red trough
                         }
                     }
+                } else if (opt.palette == PalettePreset::Moonlight) {
+                    // Nocturnal Moonlight Rutt-Etra Modulation:
+                    // Deep abyssal navy -> Prussian indigo Bayer stipple -> twilight slate/sea-mist waves
+                    // -> luminous pale lunar silver & pearl-white highlight ribbons (+ warm lantern-gold preservation!)
+                    double Lp = std::pow(std::clamp(L, 0.0, 1.0), 1.12);
+                    float srcR = buf[idx * 3 + 0];
+                    float srcB = buf[idx * 3 + 2];
+                    bool isWarmBeacon = (srcR - srcB > 0.12f) && (L > 0.36);
+
+                    if (isWarmBeacon && wave > 0.22) {
+                        indices[idx] = (L > 0.78 && wave > 0.68) ? 6 : 5; // warm lighthouse lantern gold / pearl core
+                    } else if (Lp < 0.22) {
+                        // Zone 1: Abyssal midnight navy + Prussian indigo Bayer stipple (no horizontal bars!)
+                        double s = Lp / 0.22;
+                        if (s < 0.05) {
+                            indices[idx] = 0; // abyssal midnight navy
+                        } else {
+                            double f = (s - 0.05) / 0.95;
+                            indices[idx] = (f > ditherT) ? 1 : 0;
+                        }
+                    } else if (Lp < 0.42) {
+                        // Zone 2: Indigo stipple morphing into twilight slate-blue topographic waves
+                        double t = (Lp - 0.22) / 0.20;
+                        double wMix = sstep(0.0, 0.85, t);
+                        double sig = mixd(ditherT, wave, wMix) + 0.14 * (1.0 - 0.35 * wMix) * (ditherT - 0.5);
+                        double slateTh = mixd(0.98, 0.20, std::pow(t, 0.92));
+                        if (sig > slateTh) {
+                            indices[idx] = 2; // twilight slate blue
+                        } else if (t < 0.24 && (1.0 - t / 0.24) * 0.25 > ditherT && wave < 0.35) {
+                            indices[idx] = 0; // residual midnight navy stipple
+                        } else {
+                            indices[idx] = 1; // deep Prussian indigo
+                        }
+                    } else if (Lp < 0.66) {
+                        // Zone 3: Silvery sea-mist & pale lunar silver flowing contour waves
+                        double t = (Lp - 0.42) / 0.24;
+                        double wJit = wave + 0.09 * (ditherT - 0.5);
+                        double mistTh = mixd(0.86, 0.16, t);
+                        double silvTh = mixd(1.12, 0.64, t);
+                        if (wJit > silvTh) {
+                            indices[idx] = 4; // pale lunar silver crest
+                        } else if (wJit > mistTh) {
+                            indices[idx] = 3; // silvery sea-mist blue
+                        } else {
+                            indices[idx] = 2; // twilight slate trough
+                        }
+                    } else {
+                        // Zone 4: Luminous glowing moonlit pearl-white ribbons carved by silver-blue troughs
+                        double h = std::clamp((Lp - 0.66) / 0.34, 0.0, 1.0);
+                        double pearlTh = mixd(0.92, 0.44, std::pow(h, 0.84));
+                        double wJit = wave + 0.08 * (ditherT - 0.5);
+                        if (wJit > pearlTh) {
+                            indices[idx] = 6; // moonlit pearl white ribbon
+                        } else if (wJit > mixd(0.28, 0.12, h)) {
+                            indices[idx] = 4; // pale lunar silver body
+                        } else {
+                            indices[idx] = 3; // silvery sea-mist trough
+                        }
+                    }
                 } else if (isMono) {
                     double lineStrength = sstep(0.12, 0.44, L);
                     double sig = L + 0.44 * lineStrength * (wave - 0.5) + 0.24 * (1.0 - 0.55 * lineStrength) * (ditherT - 0.5);
@@ -413,8 +487,11 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
             }
         }
 
-        // 3. Crisp geometric Marathon graphic-red L-bracket / square accents snapped to bright focal contours
-        if (opt.glitchAccents && opt.palette == PalettePreset::Marathon) {
+        // 3. Crisp geometric HUD L-bracket / square accents snapped to bright focal contours
+        //    (signal red on Marathon, glowing lantern gold on Moonlight — flickers smoothly when animated!)
+        if (opt.glitchAccents &&
+            (opt.palette == PalettePreset::Marathon || opt.palette == PalettePreset::Moonlight)) {
+            const uint8_t accentIdx = (opt.palette == PalettePreset::Marathon) ? 3 : 5;
             struct Candidate { int x, y; float score; };
             std::vector<Candidate> cands;
             const int step = std::max(8, gw / 64);
@@ -426,8 +503,8 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                     float gx = std::abs(luma[idx + 3] - luma[idx - 3]);
                     float gy = std::abs(luma[idx + static_cast<size_t>(3 * gw)] - luma[idx - static_cast<size_t>(3 * gw)]);
                     float grad = gx + gy;
-                    // Focus accents strictly along crisp bright-vs-dark anatomical contours
-                    if (grad > 0.38f && luma[idx] > 0.28f) {
+                    // Focus accents strictly along crisp bright-vs-dark focal contours
+                    if (grad > 0.36f && luma[idx] > 0.26f) {
                         cands.push_back({x, y, grad * (0.6f + luma[idx])});
                     }
                 }
@@ -438,17 +515,19 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
 
             std::vector<std::pair<int, int>> placed;
             const int minDist = std::max(44, gw / 8);
-            const int unit = std::max(5, gw / 72);
+            const int unit = std::max(4, gw / 76);
             auto paintRect = [&](int rx, int ry, int rw, int rh) {
                 for (int py = std::max(0, ry); py < std::min(gh, ry + rh); ++py) {
                     for (int px = std::max(0, rx); px < std::min(gw, rx + rw); ++px) {
                         size_t pidx = static_cast<size_t>(py) * static_cast<size_t>(gw) + static_cast<size_t>(px);
-                        if (cellMask[pidx] != 0) indices[pidx] = 3;
+                        if (cellMask[pidx] != 0) indices[pidx] = accentIdx;
                     }
                 }
             };
 
-            for (size_t i = 0; i < cands.size() && placed.size() < 12; ++i) {
+            const size_t maxMarkers = opt.animated ? 10 : 12;
+            const int flickerTick = opt.animFrame / 2; // crisp 6Hz telemetry pulse at 12 FPS
+            for (size_t i = 0; i < cands.size() && placed.size() < maxMarkers; ++i) {
                 const auto& c = cands[i];
                 bool farEnough = true;
                 for (const auto& p : placed) {
@@ -458,25 +537,35 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                     }
                 }
                 if (!farEnough) continue;
-                int shape = static_cast<int>(placed.size() % 5);
-                if (shape == 0) {
-                    // Classic L-bracket
-                    paintRect(c.x, c.y, unit, unit * 3);
-                    paintRect(c.x, c.y + unit * 2, unit * 2, unit);
-                } else if (shape == 1) {
-                    // Inverted top-right L-bracket
-                    paintRect(c.x, c.y, unit * 2, unit);
-                    paintRect(c.x + unit, c.y, unit, unit * 3);
-                } else if (shape == 2) {
-                    // Mirrored J-bracket
-                    paintRect(c.x + unit, c.y, unit, unit * 3);
-                    paintRect(c.x, c.y + unit * 2, unit * 2, unit);
-                } else if (shape == 3) {
-                    // Vertical glitch bar
-                    paintRect(c.x, c.y, unit, unit * 3);
-                } else {
-                    // Crisp 2x2 graphic square
-                    paintRect(c.x, c.y, unit * 2, unit * 2);
+
+                // In animated mode, deterministically blink/cycle a couple of markers like a live HUD lock
+                bool visible = true;
+                if (opt.animated) {
+                    uint32_t h = static_cast<uint32_t>((placed.size() * 2654435761u) ^ (static_cast<uint32_t>(flickerTick) * 2246822519u));
+                    visible = ((h % 10u) < 7u);
+                }
+
+                if (visible) {
+                    int shape = static_cast<int>((placed.size() + (opt.animated ? static_cast<size_t>(flickerTick / 2) : 0)) % 5);
+                    if (shape == 0) {
+                        // Classic L-bracket
+                        paintRect(c.x, c.y, unit, unit * 3);
+                        paintRect(c.x, c.y + unit * 2, unit * 2, unit);
+                    } else if (shape == 1) {
+                        // Inverted top-right L-bracket
+                        paintRect(c.x, c.y, unit * 2, unit);
+                        paintRect(c.x + unit, c.y, unit, unit * 3);
+                    } else if (shape == 2) {
+                        // Mirrored J-bracket
+                        paintRect(c.x + unit, c.y, unit, unit * 3);
+                        paintRect(c.x, c.y + unit * 2, unit * 2, unit);
+                    } else if (shape == 3) {
+                        // Vertical glitch bar
+                        paintRect(c.x, c.y, unit, unit * 3);
+                    } else {
+                        // Crisp 2x2 graphic square
+                        paintRect(c.x, c.y, unit * 2, unit * 2);
+                    }
                 }
                 placed.emplace_back(c.x, c.y);
             }
@@ -606,10 +695,10 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
         }
     }
 
-    RgbImage8 out;
+    IndexedImage8 out;
     out.width = W;
     out.height = H;
-    out.pixels.resize(static_cast<size_t>(W) * static_cast<size_t>(H) * 3);
+    out.indices.resize(static_cast<size_t>(W) * static_cast<size_t>(H));
 
     for (int y = 0; y < H; ++y) {
         int gy = y / dot;
@@ -617,12 +706,27 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
         size_t gridRow = static_cast<size_t>(gy) * static_cast<size_t>(gw);
         for (int x = 0; x < W; ++x) {
             int gx = x / dot;
-            RGB8 c = palette[indices[gridRow + static_cast<size_t>(gx)]];
-            size_t oidx = (outRow + static_cast<size_t>(x)) * 3;
-            out.pixels[oidx + 0] = c.r;
-            out.pixels[oidx + 1] = c.g;
-            out.pixels[oidx + 2] = c.b;
+            out.indices[outRow + static_cast<size_t>(x)] = indices[gridRow + static_cast<size_t>(gx)];
         }
+    }
+
+    return out;
+}
+
+inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt) {
+    const auto palette = getPaletteColors(opt.palette);
+    IndexedImage8 idxImg = applyDitheringIndexed(src, opt);
+
+    RgbImage8 out;
+    out.width = idxImg.width;
+    out.height = idxImg.height;
+    out.pixels.resize(static_cast<size_t>(out.width) * static_cast<size_t>(out.height) * 3);
+
+    for (size_t i = 0; i < idxImg.indices.size(); ++i) {
+        RGB8 c = palette[idxImg.indices[i]];
+        out.pixels[i * 3 + 0] = c.r;
+        out.pixels[i * 3 + 1] = c.g;
+        out.pixels[i * 3 + 2] = c.b;
     }
 
     return out;

@@ -1,4 +1,5 @@
 #include "dither.hpp"
+#include "gif_writer.hpp"
 #include "image_loader.hpp"
 #include "obj_loader.hpp"
 #include "png_writer.hpp"
@@ -34,6 +35,12 @@ struct CliConfig {
     int height = 3000;
     int dpi = 300;
     int dotScale = 2;
+    bool widthSet = false;
+    bool heightSet = false;
+    bool dotScaleSet = false;
+    bool gifMode = false;
+    int gifFrames = 24;
+    int gifFps = 12;
     double gamma = 1.0;
     double openness = 1.0;
     double yawDeg = 0.0;
@@ -69,7 +76,7 @@ std::string slugifyPrompt(const std::string& text) {
 
 void printUsage(const char* prog) {
     std::cout
-        << "super-dither — Unified High-DPI Prompt, Image, OBJ & Procedural 3D Dithering Engine (C++20)\n\n"
+        << "super-dither — Unified High-DPI Prompt, Image, OBJ, GIF & Procedural 3D Dithering Engine (C++20)\n\n"
         << "Usage: " << prog << " [options]\n\n"
         << "Subject Selection:\n"
         << "  -p, --prompt \"<text>\"     Generate a photorealistic studio base plate from a text prompt\n"
@@ -82,18 +89,22 @@ void printUsage(const char* prog) {
         << "  --model <id>              Override image generation model ID (or set SUPER_DITHER_MODEL)\n"
         << "  --save-base <path.png>    Keep the generated photorealistic base PNG at this path\n"
         << "  --raw-prompt              Send prompt verbatim without photorealistic studio lighting enhancer\n\n"
+        << "Animated GIF Controls (--gif or -o *.gif):\n"
+        << "  --gif                     Output a seamless looping animated CRT/modulation GIF (defaults 720x900)\n"
+        << "  --frames <n>              Number of frames in the seamless loop (default: 24)\n"
+        << "  --fps <n>                 Playback frame rate in frames per second (default: 12)\n\n"
         << "Output & Dithering:\n"
-        << "  -o, --output <path>       Output PNG path (default: <subject>.png)\n"
-        << "  -w, --width <px>          Image width in pixels (default: 2400)\n"
-        << "  -h, --height <px>         Image height in pixels (default: 3000)\n"
+        << "  -o, --output <path>       Output PNG or GIF path (default: <subject>.png / .gif)\n"
+        << "  -w, --width <px>          Image width in pixels (default: 2400, or 720 for --gif)\n"
+        << "  -h, --height <px>         Image height in pixels (default: 3000, or 900 for --gif)\n"
         << "  --dpi <n>                 PNG pHYs print DPI metadata (default: 300)\n"
-        << "  --dot-scale <n>           Dither dot block size in pixels (default: 2)\n"
+        << "  --dot-scale <n>           Dither dot block size in pixels (default: 2, or 1 for --gif)\n"
         << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 | modulation (default: atkinson)\n"
         << "  --palette <preset>        ink | noir | cobalt | risograph | moonlight |\n"
         << "                            etching | obsidian | brimstone | sanguine | marathon\n"
         << "  --gamma <val>             Pre-dither tonal gamma adjustment (default: 1.0)\n"
         << "  --no-serpentine           Disable alternating serpentine error diffusion\n"
-        << "  --no-glitch               Disable geometric red HUD accent blocks in marathon modulation mode\n\n"
+        << "  --no-glitch               Disable geometric HUD accent blocks in modulation mode\n\n"
         << "Scene & Framing Controls:\n"
         << "  --yaw <deg>               [obj] Rotate model around vertical Y axis in degrees\n"
         << "  --pitch <deg>             [obj] Tilt model around horizontal X axis in degrees\n"
@@ -143,16 +154,25 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.saveBasePath = needVal(arg);
         } else if (arg == "--raw-prompt") {
             cfg.rawPrompt = true;
+        } else if (arg == "--gif") {
+            cfg.gifMode = true;
+        } else if (arg == "--frames") {
+            cfg.gifFrames = std::max(2, std::stoi(needVal(arg)));
+        } else if (arg == "--fps") {
+            cfg.gifFps = std::clamp(std::stoi(needVal(arg)), 1, 50);
         } else if (arg == "-o" || arg == "--output") {
             cfg.output = needVal(arg);
         } else if (arg == "-w" || arg == "--width") {
             cfg.width = std::stoi(needVal(arg));
+            cfg.widthSet = true;
         } else if (arg == "-h" || arg == "--height") {
             cfg.height = std::stoi(needVal(arg));
+            cfg.heightSet = true;
         } else if (arg == "--dpi") {
             cfg.dpi = std::stoi(needVal(arg));
         } else if (arg == "--dot-scale") {
             cfg.dotScale = std::stoi(needVal(arg));
+            cfg.dotScaleSet = true;
         } else if (arg == "--gamma") {
             cfg.gamma = std::stod(needVal(arg));
         } else if (arg == "--openness") {
@@ -211,15 +231,30 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
     const bool isObj = !cfg.objPath.empty();
     const bool isImg = !cfg.imagePath.empty();
     const bool isPrompt = !cfg.promptText.empty();
+
+    if (!cfg.output.empty()) {
+        std::string ext = std::filesystem::path(cfg.output).extension().string();
+        for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext == ".gif") cfg.gifMode = true;
+    }
+
+    if (cfg.gifMode) {
+        if (!cfg.widthSet) cfg.width = 720;
+        if (!cfg.heightSet) cfg.height = 900;
+        if (!cfg.dotScaleSet) cfg.dotScale = 1;
+        // Default GIFs to modulation if user didn't explicitly pick a different dither? Keep explicit or modulation!
+    }
+
+    const std::string defaultExt = cfg.gifMode ? ".gif" : ".png";
     if (cfg.output.empty()) {
         if (isPrompt) {
-            cfg.output = slugifyPrompt(cfg.promptText) + ".png";
+            cfg.output = slugifyPrompt(cfg.promptText) + defaultExt;
         } else if (isImg) {
-            cfg.output = std::filesystem::path(cfg.imagePath).stem().string() + "_dithered.png";
+            cfg.output = std::filesystem::path(cfg.imagePath).stem().string() + "_dithered" + defaultExt;
         } else if (isObj) {
-            cfg.output = std::filesystem::path(cfg.objPath).stem().string() + ".png";
+            cfg.output = std::filesystem::path(cfg.objPath).stem().string() + defaultExt;
         } else {
-            cfg.output = cfg.sceneName + ".png";
+            cfg.output = cfg.sceneName + defaultExt;
         }
     }
     if (!cfg.palette.has_value()) {
@@ -357,7 +392,7 @@ int main(int argc, char** argv) {
         tRender = std::chrono::steady_clock::now();
     }
 
-    // 3. Apply high-DPI dithering
+    // 3. Apply high-DPI dithering (single PNG or seamless looping animated GIF)
     super_dither::DitherOptions dopt;
     dopt.method = cfg.dither;
     dopt.palette = palette;
@@ -366,16 +401,45 @@ int main(int argc, char** argv) {
     dopt.gamma = cfg.gamma;
     dopt.glitchAccents = cfg.glitchAccents;
 
-    super_dither::RgbImage8 dithered = super_dither::applyDithering(continuous, dopt);
+    std::chrono::steady_clock::time_point tDither, tEnd;
 
-    const auto tDither = std::chrono::steady_clock::now();
+    if (cfg.gifMode) {
+        const int nFrames = std::max(2, cfg.gifFrames);
+        std::vector<super_dither::GifFrame> frames(static_cast<size_t>(nFrames));
 
-    // 4. Write lossless PNG with exact pHYs DPI metadata
-    std::string desc = "super-dither: subject=" + subjectLabel + ", dither=" + cfg.ditherName +
-                       ", palette=" + cfg.paletteName + ", " + std::to_string(cfg.dpi) + " DPI";
-    super_dither::savePngWithDpi(cfg.output, dithered, cfg.dpi, desc);
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (int f = 0; f < nFrames; ++f) {
+            super_dither::DitherOptions fopt = dopt;
+            fopt.animated = true;
+            fopt.animPhase = static_cast<double>(f) / static_cast<double>(nFrames);
+            fopt.animFrame = f;
 
-    const auto tEnd = std::chrono::steady_clock::now();
+            // For non-modulation dither modes, gently oscillate tonal gamma for subtle breathing shimmer
+            if (fopt.method != super_dither::DitherMethod::Modulation) {
+                double th = 6.283185307179586 * fopt.animPhase;
+                fopt.gamma = cfg.gamma * (1.0 + 0.06 * std::sin(th));
+            }
+
+            super_dither::IndexedImage8 idx = super_dither::applyDitheringIndexed(continuous, fopt);
+            frames[static_cast<size_t>(f)] = {idx.width, idx.height, std::move(idx.indices)};
+        }
+
+        tDither = std::chrono::steady_clock::now();
+
+        const auto palColors = super_dither::getPaletteColors(palette);
+        super_dither::saveAnimatedGif(cfg.output, frames, palColors, cfg.gifFps, true);
+
+        tEnd = std::chrono::steady_clock::now();
+    } else {
+        super_dither::RgbImage8 dithered = super_dither::applyDithering(continuous, dopt);
+        tDither = std::chrono::steady_clock::now();
+
+        // 4. Write lossless PNG with exact pHYs DPI metadata
+        std::string desc = "super-dither: subject=" + subjectLabel + ", dither=" + cfg.ditherName +
+                           ", palette=" + cfg.paletteName + ", " + std::to_string(cfg.dpi) + " DPI";
+        super_dither::savePngWithDpi(cfg.output, dithered, cfg.dpi, desc);
+        tEnd = std::chrono::steady_clock::now();
+    }
 
     auto ms = [](auto a, auto b) {
         return std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count();
@@ -385,10 +449,15 @@ int main(int argc, char** argv) {
     double printH = static_cast<double>(cfg.height) / cfg.dpi;
 
     std::cout << "super-dither -> " << cfg.output << "\n"
-              << "  Subject    : " << subjectLabel << "\n"
-              << "  Resolution : " << cfg.width << " x " << cfg.height << " px @ " << cfg.dpi
-              << " DPI (" << std::fixed << std::setprecision(2) << printW << "\" x " << printH << "\")\n"
-              << "  Style      : dither=" << cfg.ditherName
+              << "  Subject    : " << subjectLabel << "\n";
+    if (cfg.gifMode) {
+        std::cout << "  Animation  : " << cfg.width << " x " << cfg.height << " px, "
+                  << cfg.gifFrames << " frames @ " << cfg.gifFps << " FPS (seamless infinite loop)\n";
+    } else {
+        std::cout << "  Resolution : " << cfg.width << " x " << cfg.height << " px @ " << cfg.dpi
+                  << " DPI (" << std::fixed << std::setprecision(2) << printW << "\" x " << printH << "\")\n";
+    }
+    std::cout << "  Style      : dither=" << cfg.ditherName
               << ", palette=" << cfg.paletteName
               << ", dot-scale=" << cfg.dotScale << "px\n";
     if (cfg.imagePath.empty() && cfg.promptText.empty()) {
@@ -399,7 +468,7 @@ int main(int argc, char** argv) {
     }
     std::cout << "  Timings    : " << (cfg.promptText.empty() ? "scene=" : "generate=") << ms(t0, tScene)
               << "ms, " << (cfg.promptText.empty() && cfg.imagePath.empty() ? "render=" : "load=") << ms(tScene, tRender)
-              << "ms, dither=" << ms(tRender, tDither) << "ms, png=" << ms(tDither, tEnd)
+              << "ms, dither=" << ms(tRender, tDither) << "ms, " << (cfg.gifMode ? "gif=" : "png=") << ms(tDither, tEnd)
               << "ms (total " << ms(t0, tEnd) << "ms)\n";
 
     return 0;

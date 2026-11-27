@@ -52,6 +52,21 @@ Feed any photorealistic PNG/PPM/PGM photograph, studio chiaroscuro render, or ge
   --dither atkinson --palette etching --border --dpi 300 --dot-scale 2
 ```
 
+### Animated CRT / Modulation GIFs (`--gif`)
+
+Pass `--gif` (or any `-o *.gif` output path) to generate a seamless looping animated GIF with scrolling Rutt-Etra scanlines, breathing topographic relief, shimmering ocean/CRT waves, and flickering HUD edge brackets — powered by a zero-dependency C++20 GIF89a LZW encoder:
+
+```bash
+# Seamless looping Moonlight ocean topographic modulation GIF (720x900, 24 frames @ 12 FPS)
+./super-dither --image assets/moonlight_sea_photo.png \
+  --gif --frames 24 --fps 12 --dither modulation --palette moonlight --no-border \
+  -o examples/moonlight_sea_modulation.gif
+
+# Generate directly from a prompt into a looping Marathon GIF
+./super-dither --prompt "a full moon over crashing dark waves" \
+  --gif --dither modulation --palette moonlight --no-border -o moonlight.gif
+```
+
 ### Render Any External `.obj` 3D Model (`--obj`)
 
 `super-dither` automatically centers, normalizes, computes smooth normals (if missing), auto-frames with telephoto perspective, applies multi-scale SSAO + copperplate contours, and dithers any Wavefront `.obj`:
@@ -82,21 +97,24 @@ Feed any photorealistic PNG/PPM/PGM photograph, studio chiaroscuro render, or ge
 | `--model <id>` | provider default | `[prompt]` Override image generation model ID (or set `SUPER_DITHER_MODEL`) |
 | `--save-base <path.png>` | temp file | `[prompt]` Keep the generated photorealistic base PNG instead of deleting after dithering |
 | `--raw-prompt` | off | `[prompt]` Send prompt verbatim without the automatic photorealistic chiaroscuro lighting enhancer |
+| `--gif` | auto on `*.gif` | Output a seamless infinite-loop animated GIF (defaults `720×900`, `dot-scale=1`) |
+| `--frames <n>` | `24` | `[gif]` Number of frames in the seamless animation loop |
+| `--fps <n>` | `12` | `[gif]` Playback frame rate in frames per second (`1`–`50`) |
 | `-i, --image <path>` | — | Load any photorealistic raster image (PNG, PPM `P6`, or PGM `P5`) |
 | `--obj <path.obj>` | — | Render any external Wavefront `.obj` 3D mesh |
 | `-s, --scene <name>` | `flower` | Built-in procedural scene: `flower`, `hell`, `moon`, or `dungeon` |
-| `-o, --output <path>` | `<subject>.png` | Output PNG filepath |
-| `-w, --width <px>` | `2400` | Output image width in pixels |
-| `-h, --height <px>` | `3000` | Output image height in pixels |
+| `-o, --output <path>` | `<subject>.png` | Output PNG or GIF filepath |
+| `-w, --width <px>` | `2400` (`720` GIF) | Output image width in pixels |
+| `-h, --height <px>` | `3000` (`900` GIF) | Output image height in pixels |
 | `--dpi <n>` | `300` | Physical DPI written to the PNG `pHYs` chunk |
-| `--dot-scale <n>` | `2` | Crisp dither dot block size in pixels (`1` = native 1px stipple) |
+| `--dot-scale <n>` | `2` (`1` GIF) | Crisp dither dot block size in pixels (`1` = native 1px stipple) |
 | `--dither <mode>` | `atkinson` | `atkinson`, `floyd`, `jjn`, `stucki`, `bayer8`, or `modulation` (Rutt-Etra scanline halftone) |
 | `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `moonlight`, `etching`, `obsidian`, `brimstone`, `sanguine`, `marathon` |
 | `--gamma <val>` | `1.0` | Pre-dither tonal gamma curve |
 | `--yaw <deg>` / `--pitch <deg>` | `0` | `[obj]` Model rotation around Y / X axes |
 | `--closeup` | off | `[dungeon]` Heroic close-up screaming skull & chained dungeon bust framing |
 | `--border` / `--no-border` | scene default | Enable or disable double-ruled archival plate frame |
-| `--no-glitch` | off | `[modulation]` Disable geometric Marathon red edge-accent markers |
+| `--no-glitch` | off | `[modulation]` Disable geometric HUD edge-accent markers |
 | `--openness <val>` | `1.0` | `[flower]` Petal bloom openness factor (`0.75`–`1.15`) |
 | `--seed <n>` | scene default | Deterministic procedural geometry seed |
 | `--no-serpentine` | off | Disable alternating scanline serpentine error diffusion |
@@ -107,11 +125,12 @@ One unified engine — zero new renderers needed for any subject:
 
 - [`src/prompt_gen.hpp`](src/prompt_gen.hpp) & [`scripts/generate_base.py`](scripts/generate_base.py) — Safe `fork`/`execvp` bridge + stdlib-only photorealistic image generator supporting Google Gemini/Imagen and OpenAI APIs.
 - [`src/image_loader.hpp`](src/image_loader.hpp) — Zero-dependency PNG (8/16-bit, all scanline filters via `zlib`) & PPM/PGM raster loader with aspect-preserving cover resampling.
+- [`src/gif_writer.hpp`](src/gif_writer.hpp) — Standalone pure C++20 animated GIF89a LZW encoder with exact Global Color Table & Netscape 2.0 infinite loop.
 - [`src/scene.hpp`](src/scene.hpp) — Core `Mesh`, `Camera`, `Light`, `Material`, `EngravingConfig`, and `Scene` descriptors.
 - [`src/renderer.hpp`](src/renderer.hpp) — Single shared software G-buffer rasterizer, OpenMP multi-scale SSAO, lighting/material evaluator, copperplate silhouette contours, and archival border framing.
 - [`src/mesh_primitives.hpp`](src/mesh_primitives.hpp) — Shared procedural 3D primitives.
 - [`src/obj_loader.hpp`](src/obj_loader.hpp) — Zero-dependency Wavefront `.obj` loader with automatic fan triangulation & smooth normal synthesis.
-- [`src/dither.hpp`](src/dither.hpp) — Serpentine Atkinson, Floyd-Steinberg, Jarvis-Judice-Ninke, Stucki, Bayer 8×8, and topographic Rutt-Etra `modulation` scanline dithering across 10 curated palettes (including `marathon`).
+- [`src/dither.hpp`](src/dither.hpp) — Serpentine Atkinson, Floyd-Steinberg, Jarvis-Judice-Ninke, Stucki, Bayer 8×8, and animated topographic Rutt-Etra `modulation` scanline dithering across 10 curated palettes (including `marathon` & `moonlight`).
 - [`src/png_writer.hpp`](src/png_writer.hpp) — Standalone lossless PNG encoder (`zlib` Sub-filtered scanlines) embedding exact `pHYs` physical DPI metadata.
 - [`src/math3d.hpp`](src/math3d.hpp) — 3D vector math, rotations, deterministic PRNG, value noise, FBM, and ridged multifractal noise.
 - [`src/scenes/`](src/scenes/) — Modular procedural scene builders (`flower_scene.hpp`, `hell_scene.hpp`, `moon_sea_scene.hpp`, `dungeon_skeleton_scene.hpp`).
