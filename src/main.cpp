@@ -1,10 +1,14 @@
 #include "dither.hpp"
+#include "obj_loader.hpp"
 #include "png_writer.hpp"
-#include "scene_flower.hpp"
-#include "scene_hell.hpp"
+#include "renderer.hpp"
+#include "scene.hpp"
+#include "scenes/flower_scene.hpp"
+#include "scenes/hell_scene.hpp"
 
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -12,14 +16,9 @@
 
 namespace {
 
-enum class SceneKind {
-    Flower,
-    Hell
-};
-
 struct CliConfig {
-    SceneKind scene = SceneKind::Flower;
     std::string sceneName = "flower";
+    std::string objPath;
     std::string output;
     int width = 2400;
     int height = 3000;
@@ -27,34 +26,41 @@ struct CliConfig {
     int dotScale = 2;
     double gamma = 1.0;
     double openness = 1.0;
+    double yawDeg = 0.0;
+    double pitchDeg = 0.0;
     std::optional<uint64_t> seed;
+    std::optional<bool> drawBorder;
     super_dither::DitherMethod dither = super_dither::DitherMethod::Atkinson;
     std::optional<super_dither::PalettePreset> palette;
     std::string ditherName = "atkinson";
     std::string paletteName;
     bool serpentine = true;
-    bool drawBorder = true;
 };
 
 void printUsage(const char* prog) {
     std::cout
-        << "super-dither — High-DPI Procedural 3D Dithered Engraving Renderer (C++20)\n\n"
+        << "super-dither — Unified High-DPI Procedural 3D & OBJ Dithered Engraving Renderer (C++20)\n\n"
         << "Usage: " << prog << " [options]\n\n"
-        << "Options:\n"
-        << "  -s, --scene <name>        Scene to render: flower | hell (default: flower)\n"
-        << "  -o, --output <path>       Output PNG path (default: <scene>.png)\n"
+        << "Subject Selection:\n"
+        << "  -s, --scene <name>        Built-in procedural scene: flower | hell (default: flower)\n"
+        << "  --obj <path.obj>          Load any external Wavefront .obj 3D model\n\n"
+        << "Output & Dithering:\n"
+        << "  -o, --output <path>       Output PNG path (default: <subject>.png)\n"
         << "  -w, --width <px>          Image width in pixels (default: 2400)\n"
         << "  -h, --height <px>         Image height in pixels (default: 3000)\n"
         << "  --dpi <n>                 PNG pHYs print DPI metadata (default: 300)\n"
-        << "  --dot-scale <n>           Dither dot cell size in pixels (default: 2)\n"
+        << "  --dot-scale <n>           Dither dot block size in pixels (default: 2)\n"
         << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 (default: atkinson)\n"
         << "  --palette <preset>        ink | noir | cobalt | risograph |\n"
         << "                            etching | obsidian | brimstone | sanguine\n"
         << "  --gamma <val>             Pre-dither tonal gamma adjustment (default: 1.0)\n"
+        << "  --no-serpentine           Disable alternating serpentine error diffusion\n\n"
+        << "Scene & Framing Controls:\n"
+        << "  --yaw <deg>               [obj] Rotate model around vertical Y axis in degrees\n"
+        << "  --pitch <deg>             [obj] Tilt model around horizontal X axis in degrees\n"
+        << "  --border / --no-border    Force archival double-ruled engraving plate border on/off\n"
         << "  --openness <val>          [flower] Bloom openness 0.75-1.15 (default: 1.0)\n"
-        << "  --no-border               [hell] Full-bleed render without archival plate border\n"
-        << "  --seed <n>                Deterministic procedural seed\n"
-        << "  --no-serpentine           Disable alternating serpentine error diffusion\n"
+        << "  --seed <n>                Deterministic procedural geometry seed\n"
         << "  --help                    Show this help message\n";
 }
 
@@ -74,12 +80,12 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             return false;
         } else if (arg == "-s" || arg == "--scene") {
             cfg.sceneName = needVal(arg);
-            if (cfg.sceneName == "flower") cfg.scene = SceneKind::Flower;
-            else if (cfg.sceneName == "hell") cfg.scene = SceneKind::Hell;
-            else {
+            if (cfg.sceneName != "flower" && cfg.sceneName != "hell") {
                 std::cerr << "Error: unknown scene '" << cfg.sceneName << "' (expected flower | hell)\n";
                 std::exit(1);
             }
+        } else if (arg == "--obj") {
+            cfg.objPath = needVal(arg);
         } else if (arg == "-o" || arg == "--output") {
             cfg.output = needVal(arg);
         } else if (arg == "-w" || arg == "--width") {
@@ -94,8 +100,14 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.gamma = std::stod(needVal(arg));
         } else if (arg == "--openness") {
             cfg.openness = std::stod(needVal(arg));
+        } else if (arg == "--yaw") {
+            cfg.yawDeg = std::stod(needVal(arg));
+        } else if (arg == "--pitch") {
+            cfg.pitchDeg = std::stod(needVal(arg));
         } else if (arg == "--seed") {
             cfg.seed = std::stoull(needVal(arg));
+        } else if (arg == "--border") {
+            cfg.drawBorder = true;
         } else if (arg == "--no-border") {
             cfg.drawBorder = false;
         } else if (arg == "--no-serpentine") {
@@ -132,16 +144,21 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
         }
     }
 
+    const bool isObj = !cfg.objPath.empty();
     if (cfg.output.empty()) {
-        cfg.output = cfg.sceneName + ".png";
+        if (isObj) {
+            cfg.output = std::filesystem::path(cfg.objPath).stem().string() + ".png";
+        } else {
+            cfg.output = cfg.sceneName + ".png";
+        }
     }
     if (!cfg.palette.has_value()) {
-        if (cfg.scene == SceneKind::Flower) {
-            cfg.palette = super_dither::PalettePreset::Ink;
-            cfg.paletteName = "ink";
-        } else {
+        if (!isObj && cfg.sceneName == "hell") {
             cfg.palette = super_dither::PalettePreset::Etching;
             cfg.paletteName = "etching";
+        } else {
+            cfg.palette = super_dither::PalettePreset::Ink;
+            cfg.paletteName = "ink";
         }
     }
     return true;
@@ -156,57 +173,44 @@ int main(int argc, char** argv) {
     }
 
     const auto palette = *cfg.palette;
-    const bool darkBg = super_dither::isDarkBackgroundPalette(palette);
-    const bool colorMode = super_dither::isMultiColorPalette(palette);
-
     const auto t0 = std::chrono::steady_clock::now();
-    size_t vertCount = 0;
-    size_t triCount = 0;
-    super_dither::RenderImage continuous;
-    std::chrono::steady_clock::time_point tMesh;
 
-    if (cfg.scene == SceneKind::Flower) {
-        super_dither::flower::FlowerConfig fcfg;
+    // 1. Build or load the unified Scene descriptor
+    super_dither::Scene scene;
+    if (!cfg.objPath.empty()) {
+        super_dither::ObjSceneConfig ocfg;
+        ocfg.yawDeg = cfg.yawDeg;
+        ocfg.pitchDeg = cfg.pitchDeg;
+        ocfg.drawBorder = cfg.drawBorder.value_or(false);
+        scene = super_dither::loadObjScene(cfg.objPath, ocfg);
+    } else if (cfg.sceneName == "flower") {
+        super_dither::scenes::FlowerConfig fcfg;
         fcfg.seed = cfg.seed.value_or(202607ULL);
         fcfg.bloomOpenness = cfg.openness;
-
-        super_dither::flower::BotanicalFlowerBuilder builder(fcfg);
-        auto mesh = builder.build();
-        vertCount = mesh.vertices.size();
-        triCount = mesh.triangles.size();
-        tMesh = std::chrono::steady_clock::now();
-
-        super_dither::flower::RenderOptions ropt;
-        ropt.width = cfg.width;
-        ropt.height = cfg.height;
-        ropt.darkBackground = darkBg;
-        ropt.colorMode = colorMode;
-
-        super_dither::flower::BotanicalRenderer renderer;
-        continuous = renderer.render(mesh, ropt);
+        fcfg.drawBorder = cfg.drawBorder.value_or(false);
+        scene = super_dither::scenes::buildFlowerScene(fcfg);
     } else {
-        super_dither::hell::HellConfig hcfg;
+        super_dither::scenes::HellConfig hcfg;
         hcfg.seed = cfg.seed.value_or(6662026ULL);
-
-        super_dither::hell::InfernoSceneBuilder builder(hcfg);
-        auto mesh = builder.build();
-        vertCount = mesh.vertices.size();
-        triCount = mesh.triangles.size();
-        tMesh = std::chrono::steady_clock::now();
-
-        super_dither::hell::RenderOptions ropt;
-        ropt.width = cfg.width;
-        ropt.height = cfg.height;
-        ropt.colorMode = colorMode;
-        ropt.lightMargin = !darkBg;
-        ropt.drawBorder = cfg.drawBorder;
-
-        super_dither::hell::InfernoRenderer renderer;
-        continuous = renderer.render(mesh, ropt);
+        hcfg.drawBorder = cfg.drawBorder.value_or(true);
+        scene = super_dither::scenes::buildHellScene(hcfg);
     }
+
+    const auto tScene = std::chrono::steady_clock::now();
+
+    // 2. Render through the single unified high-DPI Renderer
+    super_dither::RenderOptions ropt;
+    ropt.width = cfg.width;
+    ropt.height = cfg.height;
+    ropt.darkBackground = super_dither::isDarkBackgroundPalette(palette);
+    ropt.colorMode = super_dither::isMultiColorPalette(palette);
+
+    super_dither::Renderer renderer;
+    super_dither::RenderImage continuous = renderer.render(scene, ropt);
 
     const auto tRender = std::chrono::steady_clock::now();
 
+    // 3. Apply high-DPI dithering
     super_dither::DitherOptions dopt;
     dopt.method = cfg.dither;
     dopt.palette = palette;
@@ -218,7 +222,8 @@ int main(int argc, char** argv) {
 
     const auto tDither = std::chrono::steady_clock::now();
 
-    std::string desc = "super-dither: scene=" + cfg.sceneName + ", dither=" + cfg.ditherName +
+    // 4. Write lossless PNG with exact pHYs DPI metadata
+    std::string desc = "super-dither: subject=" + scene.name + ", dither=" + cfg.ditherName +
                        ", palette=" + cfg.paletteName + ", " + std::to_string(cfg.dpi) + " DPI";
     super_dither::savePngWithDpi(cfg.output, dithered, cfg.dpi, desc);
 
@@ -232,14 +237,15 @@ int main(int argc, char** argv) {
     double printH = static_cast<double>(cfg.height) / cfg.dpi;
 
     std::cout << "super-dither -> " << cfg.output << "\n"
-              << "  Scene      : " << cfg.sceneName << "\n"
+              << "  Subject    : " << scene.name << "\n"
               << "  Resolution : " << cfg.width << " x " << cfg.height << " px @ " << cfg.dpi
               << " DPI (" << std::fixed << std::setprecision(2) << printW << "\" x " << printH << "\")\n"
               << "  Style      : dither=" << cfg.ditherName
               << ", palette=" << cfg.paletteName
               << ", dot-scale=" << cfg.dotScale << "px\n"
-              << "  Geometry   : " << vertCount << " vertices, " << triCount << " triangles\n"
-              << "  Timings    : mesh=" << ms(t0, tMesh) << "ms, render=" << ms(tMesh, tRender)
+              << "  Geometry   : " << scene.mesh.vertices.size() << " vertices, "
+              << scene.mesh.triangles.size() << " triangles\n"
+              << "  Timings    : scene=" << ms(t0, tScene) << "ms, render=" << ms(tScene, tRender)
               << "ms, dither=" << ms(tRender, tDither) << "ms, png=" << ms(tDither, tEnd)
               << "ms (total " << ms(t0, tEnd) << "ms)\n";
 

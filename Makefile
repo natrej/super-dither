@@ -4,7 +4,9 @@ LDFLAGS := -lz -fopenmp
 
 TARGET := super-dither
 SRC := src/main.cpp
-HEADERS := src/math3d.hpp src/dither.hpp src/png_writer.hpp src/scene_flower.hpp src/scene_hell.hpp
+HEADERS := src/math3d.hpp src/scene.hpp src/mesh_primitives.hpp src/renderer.hpp \
+           src/dither.hpp src/png_writer.hpp src/obj_loader.hpp \
+           src/scenes/flower_scene.hpp src/scenes/hell_scene.hpp
 
 .PHONY: all clean examples
 
