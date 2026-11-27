@@ -29,7 +29,8 @@ enum class DitherMethod {
     FloydSteinberg,
     JJN,
     Stucki,
-    Bayer8
+    Bayer8,
+    Modulation // Topographic luminance-displaced scanline halftone + gritty Bayer shadow dither
 };
 
 enum class PalettePreset {
@@ -41,17 +42,24 @@ enum class PalettePreset {
     Obsidian,  // 1-bit bone-ivory on pitch obsidian
     Brimstone, // 7-color infernal risograph
     Sanguine,  // 1-bit antique crimson ink on parchment
-    Moonlight  // 7-color nocturnal shin-hanga indigo & lunar pearl
+    Moonlight, // 7-color nocturnal shin-hanga indigo & lunar pearl
+    Marathon   // 5-tone cyber-engraving (void black, deep crimson, signal red, glitch red, stark white)
 };
 
 inline bool isDarkBackgroundPalette(PalettePreset preset) {
-    return preset == PalettePreset::Noir || preset == PalettePreset::Obsidian;
+    return preset == PalettePreset::Noir ||
+           preset == PalettePreset::Obsidian ||
+           preset == PalettePreset::Marathon;
 }
 
 inline bool isMultiColorPalette(PalettePreset preset) {
     return preset == PalettePreset::Risograph ||
            preset == PalettePreset::Brimstone ||
            preset == PalettePreset::Moonlight;
+}
+
+inline bool isOrderedRampPalette(PalettePreset preset) {
+    return preset == PalettePreset::Marathon;
 }
 
 struct RGB8 {
@@ -70,6 +78,7 @@ struct DitherOptions {
     int dotScale = 2;       // 1 = native 1px dots, 2 = crisp 2x2 micro-stipple at 300+ DPI
     bool serpentine = true; // alternating scanlines eliminate directional worms
     double gamma = 1.0;     // tonal adjustment prior to dithering
+    bool glitchAccents = true; // geometric graphic-red block markers in Marathon modulation mode
 };
 
 inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
@@ -134,6 +143,14 @@ inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
                 {242, 214, 146},  // warm ship-lantern gold
                 {246, 242, 231}   // moonlit pearl / archival paper
             };
+        case PalettePreset::Marathon:
+            return {
+                {4, 1, 2},        // 0: pitch void black
+                {104, 4, 9},      // 1: deep shadow crimson
+                {224, 10, 18},    // 2: Marathon signal red
+                {255, 20, 26},    // 3: blazing graphic red accent
+                {248, 242, 240}   // 4: stark highlight white
+            };
     }
     return {{20, 19, 24}, {245, 241, 232}};
 }
@@ -147,6 +164,7 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
 
     const auto palette = getPaletteColors(opt.palette);
     const bool isMono = (palette.size() == 2);
+    const bool isRamp = isOrderedRampPalette(opt.palette);
     const bool darkBg = isDarkBackgroundPalette(opt.palette);
     const uint8_t bgIdx = darkBg ? 0 : static_cast<uint8_t>(palette.size() - 1);
 
@@ -196,7 +214,7 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 b = std::pow(b, gm);
             }
 
-            if (isMono) {
+            if (isMono || isRamp) {
                 float luma = 0.299f * r + 0.587f * g + 0.114f * b;
                 buf[gidx * 3 + 0] = luma;
                 buf[gidx * 3 + 1] = luma;
@@ -218,9 +236,34 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
 
     std::vector<uint8_t> indices(static_cast<size_t>(gw) * static_cast<size_t>(gh), bgIdx);
 
+    static constexpr int bayer8[8][8] = {
+        { 0, 32,  8, 40,  2, 34, 10, 42},
+        {48, 16, 56, 24, 50, 18, 58, 26},
+        {12, 44,  4, 36, 14, 46,  6, 38},
+        {60, 28, 52, 20, 62, 30, 54, 22},
+        { 3, 35, 11, 43,  1, 33,  9, 41},
+        {51, 19, 59, 27, 49, 17, 57, 25},
+        {15, 47,  7, 39, 13, 45,  5, 37},
+        {63, 31, 55, 23, 61, 29, 53, 21}
+    };
+
+    // Ordered tonal stops for Marathon ramp (excludes index 3 reserved for graphic accent blocks)
+    static constexpr uint8_t marathonStops[4] = {0, 1, 2, 4};
+    static constexpr float marathonLevels[4] = {0.0f, 0.30f, 0.64f, 1.0f};
+
     auto findNearest = [&](float r, float g, float b) -> uint8_t {
         if (isMono) {
             return (r >= 0.5f) ? 1 : 0;
+        }
+        if (isRamp) {
+            float l = std::clamp(r, 0.0f, 1.0f);
+            int best = 0;
+            float bestD = 1e9f;
+            for (int i = 0; i < 4; ++i) {
+                float d = std::abs(l - marathonLevels[i]);
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return marathonStops[best];
         }
         uint8_t best = 0;
         float bestDist = 1e9f;
@@ -237,18 +280,164 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
         return best;
     };
 
-    if (opt.method == DitherMethod::Bayer8) {
-        static constexpr int bayer8[8][8] = {
-            { 0, 32,  8, 40,  2, 34, 10, 42},
-            {48, 16, 56, 24, 50, 18, 58, 26},
-            {12, 44,  4, 36, 14, 46,  6, 38},
-            {60, 28, 52, 20, 62, 30, 54, 22},
-            { 3, 35, 11, 43,  1, 33,  9, 41},
-            {51, 19, 59, 27, 49, 17, 57, 25},
-            {15, 47,  7, 39, 13, 45,  5, 37},
-            {63, 31, 55, 23, 61, 29, 53, 21}
+    if (opt.method == DitherMethod::Modulation) {
+        // 1. Extract luminance & compute silky smoothed topographic displacement field
+        std::vector<float> luma(static_cast<size_t>(gw) * static_cast<size_t>(gh), 0.0f);
+        for (size_t i = 0; i < luma.size(); ++i) {
+            luma[i] = 0.299f * buf[i * 3 + 0] + 0.587f * buf[i * 3 + 1] + 0.114f * buf[i * 3 + 2];
+        }
+
+        // Smooth displacement field so topographic scanlines flow smoothly over 3D curves
+        const int blurRad = std::max(3, std::min(gw, gh) / 72);
+        std::vector<float> tmp(luma.size(), 0.0f);
+        std::vector<float> smooth(luma.size(), 0.0f);
+
+        auto boxBlurPass = [&](const std::vector<float>& srcF, std::vector<float>& dstF, int rad) {
+            for (int y = 0; y < gh; ++y) {
+                size_t row = static_cast<size_t>(y) * static_cast<size_t>(gw);
+                for (int x = 0; x < gw; ++x) {
+                    int x0 = std::max(0, x - rad), x1 = std::min(gw - 1, x + rad);
+                    float sum = 0.0f;
+                    for (int k = x0; k <= x1; ++k) sum += srcF[row + static_cast<size_t>(k)];
+                    tmp[row + static_cast<size_t>(x)] = sum / static_cast<float>(x1 - x0 + 1);
+                }
+            }
+            for (int y = 0; y < gh; ++y) {
+                int y0 = std::max(0, y - rad), y1 = std::min(gh - 1, y + rad);
+                float inv = 1.0f / static_cast<float>(y1 - y0 + 1);
+                size_t row = static_cast<size_t>(y) * static_cast<size_t>(gw);
+                for (int x = 0; x < gw; ++x) {
+                    float sum = 0.0f;
+                    for (int k = y0; k <= y1; ++k) sum += tmp[static_cast<size_t>(k) * static_cast<size_t>(gw) + static_cast<size_t>(x)];
+                    dstF[row + static_cast<size_t>(x)] = sum * inv;
+                }
+            }
+        };
+        // Two passes approximate a smooth Gaussian blur for fluid Rutt-Etra contour waves
+        boxBlurPass(luma, smooth, blurRad);
+        std::vector<float> smooth2(luma.size(), 0.0f);
+        boxBlurPass(smooth, smooth2, blurRad);
+
+        // 2. Continuous Topographic Rutt-Etra Scanline Modulation + Gritty Bayer Shadow Dither
+        const double pitch = std::max(4.2, static_cast<double>(gh) / 168.0);
+        const double warpAmp = 2.85; // silky upward topographic wave bend over protruding 3D forms
+
+        auto sstep = [](double e0, double e1, double x) -> double {
+            double t = std::clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+            return t * t * (3.0 - 2.0 * t);
         };
 
+        for (int y = 0; y < gh; ++y) {
+            size_t row = static_cast<size_t>(y) * static_cast<size_t>(gw);
+            for (int x = 0; x < gw; ++x) {
+                size_t idx = row + static_cast<size_t>(x);
+                if (cellMask[idx] == 0) {
+                    indices[idx] = bgIdx;
+                    continue;
+                }
+
+                double L = static_cast<double>(luma[idx]);
+                double Ls = static_cast<double>(smooth2[idx]);
+                double bayer = (bayer8[y & 7][x & 7] + 0.5) / 64.0;
+
+                // Warped horizontal scanline phase
+                double phase = (static_cast<double>(y) / pitch) + warpAmp * Ls;
+                double wave = 0.5 + 0.5 * std::cos(phase * 6.283185307179586);
+
+                if (opt.palette == PalettePreset::Marathon) {
+                    // Seamless continuous transition:
+                    // Deep shadows -> gritty crimson-on-black Bayer crosshatch
+                    // Midtones     -> glowing Marathon red topographic scanlines
+                    // Highlights   -> crisp stark white topographic waves carved by thin red troughs
+                    double lineStrength = sstep(0.10, 0.44, L);
+                    double Lbase = (L < 0.70) ? L : 0.70 + 0.12 * std::tanh((L - 0.70) / 0.20);
+                    double bayerWeight = 0.24 * (1.0 - 0.68 * lineStrength);
+                    double waveWeight = 0.44 * lineStrength;
+                    double sig = Lbase + waveWeight * (wave - 0.5) + bayerWeight * (bayer - 0.5);
+
+                    if (sig < 0.14) {
+                        indices[idx] = 0; // pitch void black
+                    } else if (sig < 0.36) {
+                        indices[idx] = 1; // deep shadow crimson
+                    } else if (sig < 0.68) {
+                        indices[idx] = 2; // Marathon signal red
+                    } else {
+                        indices[idx] = 4; // stark highlight white
+                    }
+                } else if (isMono) {
+                    double lineStrength = sstep(0.08, 0.38, L);
+                    double sig = L + 0.40 * lineStrength * (wave - 0.5) + 0.22 * (1.0 - 0.5 * lineStrength) * (bayer - 0.5);
+                    indices[idx] = (sig >= 0.5) ? 1 : 0;
+                } else {
+                    float mod = static_cast<float>(0.76 + 0.48 * wave + 0.16 * (bayer - 0.5));
+                    float r = std::clamp(buf[idx * 3 + 0] * mod, 0.0f, 1.0f);
+                    float g = std::clamp(buf[idx * 3 + 1] * mod, 0.0f, 1.0f);
+                    float b = std::clamp(buf[idx * 3 + 2] * mod, 0.0f, 1.0f);
+                    indices[idx] = findNearest(r, g, b);
+                }
+            }
+        }
+
+        // 3. Sleek geometric Marathon graphic-red L-bracket / square accents snapped to strong silhouette edges
+        if (opt.glitchAccents && opt.palette == PalettePreset::Marathon) {
+            struct Candidate { int x, y; float grad; };
+            std::vector<Candidate> cands;
+            const int step = std::max(8, gw / 64);
+            const int margin = std::max(16, gw / 14);
+            for (int y = margin; y < gh - margin; y += step) {
+                for (int x = margin; x < gw - margin; x += step) {
+                    size_t idx = static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x);
+                    if (cellMask[idx] == 0) continue;
+                    float gx = std::abs(luma[idx + 2] - luma[idx - 2]);
+                    float gy = std::abs(luma[idx + static_cast<size_t>(2 * gw)] - luma[idx - static_cast<size_t>(2 * gw)]);
+                    float grad = gx + gy;
+                    if (grad > 0.36f && luma[idx] > 0.18f) {
+                        cands.push_back({x, y, grad});
+                    }
+                }
+            }
+            std::sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) {
+                return a.grad > b.grad;
+            });
+
+            std::vector<std::pair<int, int>> placed;
+            const int minDist = std::max(40, gw / 7);
+            const int unit = std::max(4, gw / 88);
+            auto paintRect = [&](int rx, int ry, int rw, int rh) {
+                for (int py = std::max(0, ry); py < std::min(gh, ry + rh); ++py) {
+                    for (int px = std::max(0, rx); px < std::min(gw, rx + rw); ++px) {
+                        size_t pidx = static_cast<size_t>(py) * static_cast<size_t>(gw) + static_cast<size_t>(px);
+                        if (cellMask[pidx] != 0) indices[pidx] = 3;
+                    }
+                }
+            };
+
+            for (size_t i = 0; i < cands.size() && placed.size() < 11; ++i) {
+                const auto& c = cands[i];
+                bool farEnough = true;
+                for (const auto& p : placed) {
+                    if (std::hypot(c.x - p.first, c.y - p.second) < minDist) {
+                        farEnough = false;
+                        break;
+                    }
+                }
+                if (!farEnough) continue;
+                int shape = static_cast<int>(placed.size() % 4);
+                if (shape == 0) {
+                    paintRect(c.x, c.y, unit, unit * 3);
+                    paintRect(c.x, c.y + unit * 2, unit * 2, unit);
+                } else if (shape == 1) {
+                    paintRect(c.x, c.y, unit * 2, unit);
+                    paintRect(c.x + unit, c.y, unit, unit * 3);
+                } else if (shape == 2) {
+                    paintRect(c.x, c.y, unit * 2, unit * 2);
+                } else {
+                    paintRect(c.x, c.y, unit, unit * 3);
+                }
+                placed.emplace_back(c.x, c.y);
+            }
+        }
+    } else if (opt.method == DitherMethod::Bayer8) {
         for (int y = 0; y < gh; ++y) {
             for (int x = 0; x < gw; ++x) {
                 size_t idx = static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x);
@@ -259,6 +448,9 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 float t = (bayer8[y & 7][x & 7] + 0.5f) / 64.0f - 0.5f;
                 if (isMono) {
                     indices[idx] = (buf[idx * 3 + 0] + t >= 0.5f) ? 1 : 0;
+                } else if (isRamp) {
+                    float v = std::clamp(buf[idx * 3 + 0] + t * 0.34f, 0.0f, 1.0f);
+                    indices[idx] = findNearest(v, v, v);
                 } else {
                     float spread = 0.30f;
                     float r = std::clamp(buf[idx * 3 + 0] + t * spread, 0.0f, 1.0f);
@@ -305,6 +497,7 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 };
                 break;
             case DitherMethod::Bayer8:
+            case DitherMethod::Modulation:
                 break;
         }
 
@@ -333,6 +526,12 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 if (isMono) {
                     float q = (chosen == 1) ? 1.0f : 0.0f;
                     newR = newG = newB = q;
+                } else if (isRamp) {
+                    float q = 0.0f;
+                    for (int i = 0; i < 4; ++i) {
+                        if (marathonStops[i] == chosen) q = marathonLevels[i];
+                    }
+                    newR = newG = newB = q;
                 } else {
                     newR = palF[chosen][0];
                     newG = palF[chosen][1];
@@ -343,7 +542,7 @@ inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt
                 float errG = oldG - newG;
                 float errB = oldB - newB;
 
-                if (!isMono) {
+                if (!isMono && !isRamp) {
                     errR = std::clamp(errR, -0.45f, 0.45f);
                     errG = std::clamp(errG, -0.45f, 0.45f);
                     errB = std::clamp(errB, -0.45f, 0.45f);

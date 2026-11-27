@@ -30,6 +30,7 @@ examples: $(TARGET)
 	./$(TARGET) --scene dungeon -o examples/dungeon_etching_atkinson_300dpi.png --dither atkinson --palette etching --dpi 300 --dot-scale 2
 	./$(TARGET) --scene dungeon -o examples/dungeon_brimstone_jjn_300dpi.png --dither jjn --palette brimstone --dpi 300 --dot-scale 2
 	./$(TARGET) --scene dungeon -o examples/dungeon_obsidian_atkinson_300dpi.png --dither atkinson --palette obsidian --dpi 300 --dot-scale 2
+	./$(TARGET) --scene dungeon -o examples/dungeon_marathon_modulation_300dpi.png --dither modulation --palette marathon --no-border --dpi 300 --dot-scale 2
 
 clean:
 	rm -f $(TARGET)

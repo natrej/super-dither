@@ -37,6 +37,7 @@ struct CliConfig {
     std::string ditherName = "atkinson";
     std::string paletteName;
     bool serpentine = true;
+    bool glitchAccents = true;
 };
 
 void printUsage(const char* prog) {
@@ -52,11 +53,12 @@ void printUsage(const char* prog) {
         << "  -h, --height <px>         Image height in pixels (default: 3000)\n"
         << "  --dpi <n>                 PNG pHYs print DPI metadata (default: 300)\n"
         << "  --dot-scale <n>           Dither dot block size in pixels (default: 2)\n"
-        << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 (default: atkinson)\n"
+        << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 | modulation (default: atkinson)\n"
         << "  --palette <preset>        ink | noir | cobalt | risograph | moonlight |\n"
-        << "                            etching | obsidian | brimstone | sanguine\n"
+        << "                            etching | obsidian | brimstone | sanguine | marathon\n"
         << "  --gamma <val>             Pre-dither tonal gamma adjustment (default: 1.0)\n"
-        << "  --no-serpentine           Disable alternating serpentine error diffusion\n\n"
+        << "  --no-serpentine           Disable alternating serpentine error diffusion\n"
+        << "  --no-glitch               Disable geometric red HUD accent blocks in marathon modulation mode\n\n"
         << "Scene & Framing Controls:\n"
         << "  --yaw <deg>               [obj] Rotate model around vertical Y axis in degrees\n"
         << "  --pitch <deg>             [obj] Tilt model around horizontal X axis in degrees\n"
@@ -115,6 +117,8 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.drawBorder = false;
         } else if (arg == "--no-serpentine") {
             cfg.serpentine = false;
+        } else if (arg == "--no-glitch") {
+            cfg.glitchAccents = false;
         } else if (arg == "--dither") {
             cfg.ditherName = needVal(arg);
             if (cfg.ditherName == "atkinson") cfg.dither = super_dither::DitherMethod::Atkinson;
@@ -122,6 +126,7 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             else if (cfg.ditherName == "jjn") cfg.dither = super_dither::DitherMethod::JJN;
             else if (cfg.ditherName == "stucki") cfg.dither = super_dither::DitherMethod::Stucki;
             else if (cfg.ditherName == "bayer8") cfg.dither = super_dither::DitherMethod::Bayer8;
+            else if (cfg.ditherName == "modulation") cfg.dither = super_dither::DitherMethod::Modulation;
             else {
                 std::cerr << "Error: unknown dither mode '" << cfg.ditherName << "'\n";
                 std::exit(1);
@@ -137,6 +142,7 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             else if (cfg.paletteName == "brimstone") cfg.palette = super_dither::PalettePreset::Brimstone;
             else if (cfg.paletteName == "sanguine") cfg.palette = super_dither::PalettePreset::Sanguine;
             else if (cfg.paletteName == "moonlight") cfg.palette = super_dither::PalettePreset::Moonlight;
+            else if (cfg.paletteName == "marathon") cfg.palette = super_dither::PalettePreset::Marathon;
             else {
                 std::cerr << "Error: unknown palette '" << cfg.paletteName << "'\n";
                 std::exit(1);
@@ -234,6 +240,7 @@ int main(int argc, char** argv) {
     dopt.dotScale = cfg.dotScale;
     dopt.serpentine = cfg.serpentine;
     dopt.gamma = cfg.gamma;
+    dopt.glitchAccents = cfg.glitchAccents;
 
     super_dither::RgbImage8 dithered = super_dither::applyDithering(continuous, dopt);
 

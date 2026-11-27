@@ -4,9 +4,9 @@ A self-contained **C++20 high-DPI 3D engraving & dithering engine** for generati
 
 ## Gallery (2400 × 3000 px @ 300 DPI)
 
-| Flower (Ink) | Hell (Brimstone) | Moon & Sea (Cobalt) | Dungeon Skeleton (Etching) |
-| :---: | :---: | :---: | :---: |
-| ![Flower Ink](examples/flower_ink_atkinson_300dpi.png) | ![Hell Brimstone](examples/hell_brimstone_jjn_300dpi.png) | ![Moon Cobalt](examples/moon_cobalt_atkinson_300dpi.png) | ![Dungeon Etching](examples/dungeon_etching_atkinson_300dpi.png) |
+| Flower (Ink) | Hell (Brimstone) | Moon & Sea (Cobalt) | Dungeon Skeleton (Etching) | Dungeon Skeleton (Marathon) |
+| :---: | :---: | :---: | :---: | :---: |
+| ![Flower Ink](examples/flower_ink_atkinson_300dpi.png) | ![Hell Brimstone](examples/hell_brimstone_jjn_300dpi.png) | ![Moon Cobalt](examples/moon_cobalt_atkinson_300dpi.png) | ![Dungeon Etching](examples/dungeon_etching_atkinson_300dpi.png) | ![Dungeon Marathon](examples/dungeon_marathon_modulation_300dpi.png) |
 
 ## Build
 
@@ -33,8 +33,8 @@ make
 # Skeleton in a Dark Dungeon — 1-bit archival woodcut etching (Atkinson)
 ./super-dither --scene dungeon -o dungeon_etching.png --dither atkinson --palette etching --dpi 300 --dot-scale 2
 
-# Skeleton in a Dark Dungeon — 7-color torchlit Brimstone risograph (JJN)
-./super-dither --scene dungeon -o dungeon_brimstone.png --dither jjn --palette brimstone --dpi 300 --dot-scale 2
+# Skeleton in a Dark Dungeon — Marathon topographic scanline modulation (crimson/red/white)
+./super-dither --scene dungeon -o dungeon_marathon.png --dither modulation --palette marathon --no-border --dpi 300 --dot-scale 2
 ```
 
 ### Render Any External `.obj` 3D Model
@@ -56,11 +56,12 @@ make
 | `-h, --height <px>` | `3000` | Output image height in pixels |
 | `--dpi <n>` | `300` | Physical DPI written to the PNG `pHYs` chunk |
 | `--dot-scale <n>` | `2` | Crisp dither dot block size in pixels (`1` = native 1px stipple) |
-| `--dither <mode>` | `atkinson` | `atkinson`, `floyd`, `jjn`, `stucki`, or `bayer8` |
-| `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `moonlight`, `etching`, `obsidian`, `brimstone`, `sanguine` |
+| `--dither <mode>` | `atkinson` | `atkinson`, `floyd`, `jjn`, `stucki`, `bayer8`, or `modulation` (Rutt-Etra scanline halftone) |
+| `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `moonlight`, `etching`, `obsidian`, `brimstone`, `sanguine`, `marathon` |
 | `--gamma <val>` | `1.0` | Pre-dither tonal gamma curve |
 | `--yaw <deg>` / `--pitch <deg>` | `0` | `[obj]` Model rotation around Y / X axes |
 | `--border` / `--no-border` | scene default | Enable or disable double-ruled archival plate frame |
+| `--no-glitch` | off | `[modulation]` Disable geometric Marathon red edge-accent markers |
 | `--openness <val>` | `1.0` | `[flower]` Petal bloom openness factor (`0.75`–`1.15`) |
 | `--seed <n>` | scene default | Deterministic procedural geometry seed |
 | `--no-serpentine` | off | Disable alternating scanline serpentine error diffusion |
@@ -73,8 +74,8 @@ One unified rendering engine — adding a new subject only requires building a `
 - [`src/renderer.hpp`](src/renderer.hpp) — Single shared software G-buffer rasterizer, OpenMP multi-scale SSAO, lighting/material evaluator, copperplate silhouette & overlap contours, sky/atmosphere/overlay hooks, and archival border framing.
 - [`src/mesh_primitives.hpp`](src/mesh_primitives.hpp) — Shared procedural 3D primitives (`addParametricPatch`, `addTube`, `addEllipsoid`, `addBox`, `addSpire`).
 - [`src/obj_loader.hpp`](src/obj_loader.hpp) — Zero-dependency Wavefront `.obj` loader with automatic fan triangulation, smooth normal synthesis, and per-group contour separation.
-- [`src/dither.hpp`](src/dither.hpp) — Serpentine Atkinson, Floyd-Steinberg, Jarvis-Judice-Ninke, Stucki, and Bayer 8×8 dithering across 8 curated 1-bit and 7-color palettes.
+- [`src/dither.hpp`](src/dither.hpp) — Serpentine Atkinson, Floyd-Steinberg, Jarvis-Judice-Ninke, Stucki, Bayer 8×8, and topographic Rutt-Etra `modulation` scanline dithering across 10 curated palettes (including `marathon`).
 - [`src/png_writer.hpp`](src/png_writer.hpp) — Standalone lossless PNG encoder (`zlib` Sub-filtered scanlines) embedding exact `pHYs` physical DPI metadata.
 - [`src/math3d.hpp`](src/math3d.hpp) — 3D vector math, rotations, deterministic PRNG, value noise, FBM, and ridged multifractal noise.
-- [`src/scenes/flower_scene.hpp`](src/scenes/flower_scene.hpp) & [`src/scenes/hell_scene.hpp`](src/scenes/hell_scene.hpp) — Modular procedural scene builders with zero renderer boilerplate.
+- [`src/scenes/`](src/scenes/) — Modular procedural scene builders (`flower_scene.hpp`, `hell_scene.hpp`, `moon_sea_scene.hpp`, `dungeon_skeleton_scene.hpp`) with zero renderer boilerplate.
 - [`src/main.cpp`](src/main.cpp) — Unified CLI entry point.
