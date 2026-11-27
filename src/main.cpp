@@ -1,4 +1,5 @@
 #include "dither.hpp"
+#include "image_loader.hpp"
 #include "obj_loader.hpp"
 #include "png_writer.hpp"
 #include "renderer.hpp"
@@ -21,6 +22,7 @@ namespace {
 struct CliConfig {
     std::string sceneName = "flower";
     std::string objPath;
+    std::string imagePath;
     std::string output;
     int width = 2400;
     int height = 3000;
@@ -43,11 +45,12 @@ struct CliConfig {
 
 void printUsage(const char* prog) {
     std::cout
-        << "super-dither — Unified High-DPI Procedural 3D & OBJ Dithered Engraving Renderer (C++20)\n\n"
+        << "super-dither — Unified High-DPI Procedural 3D, OBJ & Photorealistic Image Dithering Engine (C++20)\n\n"
         << "Usage: " << prog << " [options]\n\n"
         << "Subject Selection:\n"
         << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon | dungeon (default: flower)\n"
-        << "  --obj <path.obj>          Load any external Wavefront .obj 3D model\n\n"
+        << "  --obj <path.obj>          Load any external Wavefront .obj 3D model\n"
+        << "  -i, --image <path.png>    Load any photorealistic raster image (PNG / PPM / PGM)\n\n"
         << "Output & Dithering:\n"
         << "  -o, --output <path>       Output PNG path (default: <subject>.png)\n"
         << "  -w, --width <px>          Image width in pixels (default: 2400)\n"
@@ -93,6 +96,8 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             }
         } else if (arg == "--obj") {
             cfg.objPath = needVal(arg);
+        } else if (arg == "-i" || arg == "--image") {
+            cfg.imagePath = needVal(arg);
         } else if (arg == "-o" || arg == "--output") {
             cfg.output = needVal(arg);
         } else if (arg == "-w" || arg == "--width") {
@@ -159,18 +164,21 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
     }
 
     const bool isObj = !cfg.objPath.empty();
+    const bool isImg = !cfg.imagePath.empty();
     if (cfg.output.empty()) {
-        if (isObj) {
+        if (isImg) {
+            cfg.output = std::filesystem::path(cfg.imagePath).stem().string() + "_dithered.png";
+        } else if (isObj) {
             cfg.output = std::filesystem::path(cfg.objPath).stem().string() + ".png";
         } else {
             cfg.output = cfg.sceneName + ".png";
         }
     }
     if (!cfg.palette.has_value()) {
-        if (!isObj && (cfg.sceneName == "hell" || cfg.sceneName == "dungeon")) {
+        if (!isObj && !isImg && (cfg.sceneName == "hell" || cfg.sceneName == "dungeon")) {
             cfg.palette = super_dither::PalettePreset::Etching;
             cfg.paletteName = "etching";
-        } else if (!isObj && cfg.sceneName == "moon") {
+        } else if (!isObj && !isImg && cfg.sceneName == "moon") {
             cfg.palette = super_dither::PalettePreset::Cobalt;
             cfg.paletteName = "cobalt";
         } else {
@@ -192,51 +200,73 @@ int main(int argc, char** argv) {
     const auto palette = *cfg.palette;
     const auto t0 = std::chrono::steady_clock::now();
 
-    // 1. Build or load the unified Scene descriptor
-    super_dither::Scene scene;
-    if (!cfg.objPath.empty()) {
-        super_dither::ObjSceneConfig ocfg;
-        ocfg.yawDeg = cfg.yawDeg;
-        ocfg.pitchDeg = cfg.pitchDeg;
-        ocfg.drawBorder = cfg.drawBorder.value_or(false);
-        scene = super_dither::loadObjScene(cfg.objPath, ocfg);
-    } else if (cfg.sceneName == "flower") {
-        super_dither::scenes::FlowerConfig fcfg;
-        fcfg.seed = cfg.seed.value_or(202607ULL);
-        fcfg.bloomOpenness = cfg.openness;
-        fcfg.drawBorder = cfg.drawBorder.value_or(false);
-        scene = super_dither::scenes::buildFlowerScene(fcfg);
-    } else if (cfg.sceneName == "hell") {
-        super_dither::scenes::HellConfig hcfg;
-        hcfg.seed = cfg.seed.value_or(6662026ULL);
-        hcfg.drawBorder = cfg.drawBorder.value_or(true);
-        scene = super_dither::scenes::buildHellScene(hcfg);
-    } else if (cfg.sceneName == "moon") {
-        super_dither::scenes::MoonSeaConfig mcfg;
-        mcfg.seed = cfg.seed.value_or(18182026ULL);
-        mcfg.drawBorder = cfg.drawBorder.value_or(true);
-        scene = super_dither::scenes::buildMoonSeaScene(mcfg);
+    super_dither::RenderImage continuous;
+    std::string subjectLabel;
+    size_t numVerts = 0;
+    size_t numTris = 0;
+    std::chrono::steady_clock::time_point tScene, tRender;
+
+    if (!cfg.imagePath.empty()) {
+        subjectLabel = std::filesystem::path(cfg.imagePath).filename().string();
+        tScene = std::chrono::steady_clock::now();
+
+        super_dither::ImageInputConfig icfg;
+        icfg.width = cfg.width;
+        icfg.height = cfg.height;
+        icfg.drawBorder = cfg.drawBorder.value_or(false);
+        icfg.darkBackground = super_dither::isDarkBackgroundPalette(palette);
+        continuous = super_dither::loadRasterImage(cfg.imagePath, icfg);
+
+        tRender = std::chrono::steady_clock::now();
     } else {
-        super_dither::scenes::DungeonConfig dcfg;
-        dcfg.seed = cfg.seed.value_or(13472026ULL);
-        dcfg.drawBorder = cfg.drawBorder.value_or(true);
-        dcfg.closeup = cfg.closeup;
-        scene = super_dither::scenes::buildDungeonSkeletonScene(dcfg);
+        // 1. Build or load the unified Scene descriptor
+        super_dither::Scene scene;
+        if (!cfg.objPath.empty()) {
+            super_dither::ObjSceneConfig ocfg;
+            ocfg.yawDeg = cfg.yawDeg;
+            ocfg.pitchDeg = cfg.pitchDeg;
+            ocfg.drawBorder = cfg.drawBorder.value_or(false);
+            scene = super_dither::loadObjScene(cfg.objPath, ocfg);
+        } else if (cfg.sceneName == "flower") {
+            super_dither::scenes::FlowerConfig fcfg;
+            fcfg.seed = cfg.seed.value_or(202607ULL);
+            fcfg.bloomOpenness = cfg.openness;
+            fcfg.drawBorder = cfg.drawBorder.value_or(false);
+            scene = super_dither::scenes::buildFlowerScene(fcfg);
+        } else if (cfg.sceneName == "hell") {
+            super_dither::scenes::HellConfig hcfg;
+            hcfg.seed = cfg.seed.value_or(6662026ULL);
+            hcfg.drawBorder = cfg.drawBorder.value_or(true);
+            scene = super_dither::scenes::buildHellScene(hcfg);
+        } else if (cfg.sceneName == "moon") {
+            super_dither::scenes::MoonSeaConfig mcfg;
+            mcfg.seed = cfg.seed.value_or(18182026ULL);
+            mcfg.drawBorder = cfg.drawBorder.value_or(true);
+            scene = super_dither::scenes::buildMoonSeaScene(mcfg);
+        } else {
+            super_dither::scenes::DungeonConfig dcfg;
+            dcfg.seed = cfg.seed.value_or(13472026ULL);
+            dcfg.drawBorder = cfg.drawBorder.value_or(true);
+            dcfg.closeup = cfg.closeup;
+            scene = super_dither::scenes::buildDungeonSkeletonScene(dcfg);
+        }
+
+        subjectLabel = scene.name;
+        numVerts = scene.mesh.vertices.size();
+        numTris = scene.mesh.triangles.size();
+        tScene = std::chrono::steady_clock::now();
+
+        // 2. Render through the single unified high-DPI Renderer
+        super_dither::RenderOptions ropt;
+        ropt.width = cfg.width;
+        ropt.height = cfg.height;
+        ropt.darkBackground = super_dither::isDarkBackgroundPalette(palette);
+        ropt.colorMode = super_dither::isMultiColorPalette(palette);
+
+        super_dither::Renderer renderer;
+        continuous = renderer.render(scene, ropt);
+        tRender = std::chrono::steady_clock::now();
     }
-
-    const auto tScene = std::chrono::steady_clock::now();
-
-    // 2. Render through the single unified high-DPI Renderer
-    super_dither::RenderOptions ropt;
-    ropt.width = cfg.width;
-    ropt.height = cfg.height;
-    ropt.darkBackground = super_dither::isDarkBackgroundPalette(palette);
-    ropt.colorMode = super_dither::isMultiColorPalette(palette);
-
-    super_dither::Renderer renderer;
-    super_dither::RenderImage continuous = renderer.render(scene, ropt);
-
-    const auto tRender = std::chrono::steady_clock::now();
 
     // 3. Apply high-DPI dithering
     super_dither::DitherOptions dopt;
@@ -252,7 +282,7 @@ int main(int argc, char** argv) {
     const auto tDither = std::chrono::steady_clock::now();
 
     // 4. Write lossless PNG with exact pHYs DPI metadata
-    std::string desc = "super-dither: subject=" + scene.name + ", dither=" + cfg.ditherName +
+    std::string desc = "super-dither: subject=" + subjectLabel + ", dither=" + cfg.ditherName +
                        ", palette=" + cfg.paletteName + ", " + std::to_string(cfg.dpi) + " DPI";
     super_dither::savePngWithDpi(cfg.output, dithered, cfg.dpi, desc);
 
@@ -266,15 +296,16 @@ int main(int argc, char** argv) {
     double printH = static_cast<double>(cfg.height) / cfg.dpi;
 
     std::cout << "super-dither -> " << cfg.output << "\n"
-              << "  Subject    : " << scene.name << "\n"
+              << "  Subject    : " << subjectLabel << "\n"
               << "  Resolution : " << cfg.width << " x " << cfg.height << " px @ " << cfg.dpi
               << " DPI (" << std::fixed << std::setprecision(2) << printW << "\" x " << printH << "\")\n"
               << "  Style      : dither=" << cfg.ditherName
               << ", palette=" << cfg.paletteName
-              << ", dot-scale=" << cfg.dotScale << "px\n"
-              << "  Geometry   : " << scene.mesh.vertices.size() << " vertices, "
-              << scene.mesh.triangles.size() << " triangles\n"
-              << "  Timings    : scene=" << ms(t0, tScene) << "ms, render=" << ms(tScene, tRender)
+              << ", dot-scale=" << cfg.dotScale << "px\n";
+    if (cfg.imagePath.empty()) {
+        std::cout << "  Geometry   : " << numVerts << " vertices, " << numTris << " triangles\n";
+    }
+    std::cout << "  Timings    : scene=" << ms(t0, tScene) << "ms, render=" << ms(tScene, tRender)
               << "ms, dither=" << ms(tRender, tDither) << "ms, png=" << ms(tDither, tEnd)
               << "ms (total " << ms(t0, tEnd) << "ms)\n";
 

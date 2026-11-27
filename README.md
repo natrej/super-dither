@@ -1,6 +1,6 @@
 # super-dither
 
-A self-contained **C++20 high-DPI 3D engraving & dithering engine** for generating museum-grade 1-bit archival prints and multi-color risograph artworks from either **procedural 3D scenes** or **any external Wavefront `.obj` model** — powered by one unified software G-buffer rasterizer, multi-scale OpenMP SSAO, serpentine error diffusion, and a lossless PNG encoder with exact `pHYs` print DPI metadata.
+A self-contained **C++20 high-DPI dithering & engraving engine** for generating museum-grade 1-bit archival prints, multi-color risographs, and *Marathon*-style topographic scanline halftones from **photorealistic images (`--image`)**, **external Wavefront `.obj` 3D scans (`--obj`)**, or **procedural 3D scenes (`--scene`)** — powered by one unified C++20 rasterizer/loader, serpentine error diffusion, Rutt-Etra scanline modulation, and a lossless PNG encoder with exact `pHYs` print DPI metadata.
 
 ## Gallery (2400 × 3000 px @ 300 DPI)
 
@@ -18,7 +18,29 @@ make
 
 ## Usage
 
-### Built-in Procedural Scenes
+### Dither Any Photorealistic Image (`--image`)
+
+Feed any photorealistic PNG/PPM/PGM photograph, studio chiaroscuro render, or generated plate straight through all dithering algorithms and print palettes at 300 DPI:
+
+```bash
+# Photorealistic Dungeon Skeleton — Marathon topographic scanline modulation (crimson/red/white)
+./super-dither --image assets/dungeon_skeleton_photo.png -o dungeon_marathon.png \
+  --dither modulation --palette marathon --no-border --dpi 300 --dot-scale 2
+
+# Photorealistic Dungeon Skeleton — 1-bit archival woodcut etching (Atkinson)
+./super-dither --image assets/dungeon_skeleton_photo.png -o dungeon_etching.png \
+  --dither atkinson --palette etching --border --dpi 300 --dot-scale 2
+```
+
+### Render Any External `.obj` 3D Model (`--obj`)
+
+`super-dither` automatically centers, normalizes, computes smooth normals (if missing), auto-frames with telephoto perspective, applies multi-scale SSAO + copperplate contours, and dithers any Wavefront `.obj`:
+
+```bash
+./super-dither --obj statue.obj -o statue_300dpi.png --yaw 25 --pitch 10 --dither atkinson --palette ink --border
+```
+
+### Built-in Procedural 3D Scenes (`--scene`)
 
 ```bash
 # Botanical Flower — 300 DPI archival ink (Atkinson dithering)
@@ -29,28 +51,15 @@ make
 
 # Moon Over the Sea — Prussian blue cobalt engraving (Atkinson)
 ./super-dither --scene moon -o moon_cobalt.png --dither atkinson --palette cobalt --dpi 300 --dot-scale 2
-
-# Skeleton in a Dark Dungeon — 1-bit archival woodcut etching (Atkinson)
-./super-dither --scene dungeon -o dungeon_etching.png --dither atkinson --palette etching --dpi 300 --dot-scale 2
-
-# Skeleton in a Dark Dungeon — Marathon topographic scanline modulation (crimson/red/white)
-./super-dither --scene dungeon --closeup -o dungeon_marathon.png --dither modulation --palette marathon --no-border --dpi 300 --dot-scale 2
-```
-
-### Render Any External `.obj` 3D Model
-
-`super-dither` automatically centers, normalizes, computes smooth normals (if missing), auto-frames with telephoto perspective, applies multi-scale SSAO + copperplate contours, and dithers any Wavefront `.obj`:
-
-```bash
-./super-dither --obj statue.obj -o statue_300dpi.png --yaw 25 --pitch 10 --dither atkinson --palette ink --border
 ```
 
 ### CLI Options
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-s, --scene <name>` | `flower` | Built-in procedural scene: `flower`, `hell`, `moon`, or `dungeon` |
+| `-i, --image <path>` | — | Load any photorealistic raster image (PNG, PPM `P6`, or PGM `P5`) |
 | `--obj <path.obj>` | — | Render any external Wavefront `.obj` 3D mesh |
+| `-s, --scene <name>` | `flower` | Built-in procedural scene: `flower`, `hell`, `moon`, or `dungeon` |
 | `-o, --output <path>` | `<subject>.png` | Output PNG filepath |
 | `-w, --width <px>` | `2400` | Output image width in pixels |
 | `-h, --height <px>` | `3000` | Output image height in pixels |
@@ -69,14 +78,15 @@ make
 
 ## Architecture
 
-One unified rendering engine — adding a new subject only requires building a `Scene` (or loading an `.obj`):
+One unified engine — zero new renderers needed for any subject:
 
-- [`src/scene.hpp`](src/scene.hpp) — Core `Mesh`, `Camera` (`AutoFrameSpecimen` & `LookAt`), `Light` (`Directional` & `Point`), `Material`, `EngravingConfig`, and `Scene` descriptors.
-- [`src/renderer.hpp`](src/renderer.hpp) — Single shared software G-buffer rasterizer, OpenMP multi-scale SSAO, lighting/material evaluator, copperplate silhouette & overlap contours, sky/atmosphere/overlay hooks, and archival border framing.
-- [`src/mesh_primitives.hpp`](src/mesh_primitives.hpp) — Shared procedural 3D primitives (`addParametricPatch`, `addTube`, `addEllipsoid`, `addBox`, `addSpire`).
-- [`src/obj_loader.hpp`](src/obj_loader.hpp) — Zero-dependency Wavefront `.obj` loader with automatic fan triangulation, smooth normal synthesis, and per-group contour separation.
+- [`src/image_loader.hpp`](src/image_loader.hpp) — Zero-dependency PNG (8/16-bit, all scanline filters via `zlib`) & PPM/PGM raster loader with aspect-preserving cover resampling.
+- [`src/scene.hpp`](src/scene.hpp) — Core `Mesh`, `Camera`, `Light`, `Material`, `EngravingConfig`, and `Scene` descriptors.
+- [`src/renderer.hpp`](src/renderer.hpp) — Single shared software G-buffer rasterizer, OpenMP multi-scale SSAO, lighting/material evaluator, copperplate silhouette contours, and archival border framing.
+- [`src/mesh_primitives.hpp`](src/mesh_primitives.hpp) — Shared procedural 3D primitives.
+- [`src/obj_loader.hpp`](src/obj_loader.hpp) — Zero-dependency Wavefront `.obj` loader with automatic fan triangulation & smooth normal synthesis.
 - [`src/dither.hpp`](src/dither.hpp) — Serpentine Atkinson, Floyd-Steinberg, Jarvis-Judice-Ninke, Stucki, Bayer 8×8, and topographic Rutt-Etra `modulation` scanline dithering across 10 curated palettes (including `marathon`).
 - [`src/png_writer.hpp`](src/png_writer.hpp) — Standalone lossless PNG encoder (`zlib` Sub-filtered scanlines) embedding exact `pHYs` physical DPI metadata.
 - [`src/math3d.hpp`](src/math3d.hpp) — 3D vector math, rotations, deterministic PRNG, value noise, FBM, and ridged multifractal noise.
-- [`src/scenes/`](src/scenes/) — Modular procedural scene builders (`flower_scene.hpp`, `hell_scene.hpp`, `moon_sea_scene.hpp`, `dungeon_skeleton_scene.hpp`) with zero renderer boilerplate.
+- [`src/scenes/`](src/scenes/) — Modular procedural scene builders (`flower_scene.hpp`, `hell_scene.hpp`, `moon_sea_scene.hpp`, `dungeon_skeleton_scene.hpp`).
 - [`src/main.cpp`](src/main.cpp) — Unified CLI entry point.
