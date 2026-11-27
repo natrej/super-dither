@@ -6,6 +6,7 @@
 #include "scenes/flower_scene.hpp"
 #include "scenes/hell_scene.hpp"
 #include "scenes/moon_sea_scene.hpp"
+#include "scenes/dungeon_skeleton_scene.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -43,7 +44,7 @@ void printUsage(const char* prog) {
         << "super-dither — Unified High-DPI Procedural 3D & OBJ Dithered Engraving Renderer (C++20)\n\n"
         << "Usage: " << prog << " [options]\n\n"
         << "Subject Selection:\n"
-        << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon (default: flower)\n"
+        << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon | dungeon (default: flower)\n"
         << "  --obj <path.obj>          Load any external Wavefront .obj 3D model\n\n"
         << "Output & Dithering:\n"
         << "  -o, --output <path>       Output PNG path (default: <subject>.png)\n"
@@ -81,8 +82,9 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             return false;
         } else if (arg == "-s" || arg == "--scene") {
             cfg.sceneName = needVal(arg);
-            if (cfg.sceneName != "flower" && cfg.sceneName != "hell" && cfg.sceneName != "moon") {
-                std::cerr << "Error: unknown scene '" << cfg.sceneName << "' (expected flower | hell | moon)\n";
+            if (cfg.sceneName != "flower" && cfg.sceneName != "hell" &&
+                cfg.sceneName != "moon" && cfg.sceneName != "dungeon") {
+                std::cerr << "Error: unknown scene '" << cfg.sceneName << "' (expected flower | hell | moon | dungeon)\n";
                 std::exit(1);
             }
         } else if (arg == "--obj") {
@@ -155,7 +157,7 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
         }
     }
     if (!cfg.palette.has_value()) {
-        if (!isObj && cfg.sceneName == "hell") {
+        if (!isObj && (cfg.sceneName == "hell" || cfg.sceneName == "dungeon")) {
             cfg.palette = super_dither::PalettePreset::Etching;
             cfg.paletteName = "etching";
         } else if (!isObj && cfg.sceneName == "moon") {
@@ -199,11 +201,16 @@ int main(int argc, char** argv) {
         hcfg.seed = cfg.seed.value_or(6662026ULL);
         hcfg.drawBorder = cfg.drawBorder.value_or(true);
         scene = super_dither::scenes::buildHellScene(hcfg);
-    } else {
+    } else if (cfg.sceneName == "moon") {
         super_dither::scenes::MoonSeaConfig mcfg;
         mcfg.seed = cfg.seed.value_or(18182026ULL);
         mcfg.drawBorder = cfg.drawBorder.value_or(true);
         scene = super_dither::scenes::buildMoonSeaScene(mcfg);
+    } else {
+        super_dither::scenes::DungeonConfig dcfg;
+        dcfg.seed = cfg.seed.value_or(13472026ULL);
+        dcfg.drawBorder = cfg.drawBorder.value_or(true);
+        scene = super_dither::scenes::buildDungeonSkeletonScene(dcfg);
     }
 
     const auto tScene = std::chrono::steady_clock::now();
