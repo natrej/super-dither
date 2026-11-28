@@ -30,7 +30,9 @@ npm run build
 make && node app/dev-server.mjs
 ```
 
-Pre-built macOS (Apple Silicon & Intel), Windows, and Linux installers are also built automatically via [`.github/workflows/build-desktop.yml`](.github/workflows/build-desktop.yml).
+Pre-built macOS (Apple Silicon & Intel), Windows, and Linux installers are built and published automatically to **GitHub Releases** via [`.github/workflows/build-desktop.yml`](.github/workflows/build-desktop.yml):
+- Every push to `main` automatically updates the rolling **`latest`** pre-release with fresh `.dmg`, `.exe`, `.msi`, `.AppImage`, `.deb`, and `SHA256SUMS.txt` installers.
+- Pushing any version tag (`git tag v1.0.0 && git push origin v1.0.0`) automatically syncs the app version and publishes an official GitHub Release.
 
 ## Usage
 
