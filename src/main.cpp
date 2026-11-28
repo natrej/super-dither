@@ -101,7 +101,7 @@ void printUsage(const char* prog) {
         << "  --dot-scale <n>           Dither dot block size in pixels (default: 2, or 1 for --gif)\n"
         << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 | modulation (default: atkinson)\n"
         << "  --palette <preset>        ink | noir | cobalt | risograph | moonlight |\n"
-        << "                            etching | obsidian | brimstone | sanguine | marathon\n"
+        << "                            etching | obsidian | brimstone | sanguine | marathon | solar\n"
         << "  --gamma <val>             Pre-dither tonal gamma adjustment (default: 1.0)\n"
         << "  --no-serpentine           Disable alternating serpentine error diffusion\n"
         << "  --no-glitch               Disable geometric HUD accent blocks in modulation mode\n\n"
@@ -217,6 +217,7 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             else if (cfg.paletteName == "sanguine") cfg.palette = super_dither::PalettePreset::Sanguine;
             else if (cfg.paletteName == "moonlight") cfg.palette = super_dither::PalettePreset::Moonlight;
             else if (cfg.paletteName == "marathon") cfg.palette = super_dither::PalettePreset::Marathon;
+            else if (cfg.paletteName == "solar") cfg.palette = super_dither::PalettePreset::Solar;
             else {
                 std::cerr << "Error: unknown palette '" << cfg.paletteName << "'\n";
                 std::exit(1);

@@ -43,7 +43,8 @@ enum class PalettePreset {
     Brimstone, // 7-color infernal risograph
     Sanguine,  // 1-bit antique crimson ink on parchment
     Moonlight, // 7-color nocturnal shin-hanga indigo & lunar pearl
-    Marathon   // 5-tone cyber-engraving (void black, deep crimson, signal red, glitch red, stark white)
+    Marathon,  // 5-tone cyber-engraving (void black, deep crimson, signal red, glitch red, stark white)
+    Solar      // 7-color celestial chiaroscuro (storm obsidian, twilight slate, bronze, amber, liquid gold, flare gold, sun-core white)
 };
 
 inline bool isDarkBackgroundPalette(PalettePreset preset) {
@@ -55,7 +56,8 @@ inline bool isDarkBackgroundPalette(PalettePreset preset) {
 inline bool isMultiColorPalette(PalettePreset preset) {
     return preset == PalettePreset::Risograph ||
            preset == PalettePreset::Brimstone ||
-           preset == PalettePreset::Moonlight;
+           preset == PalettePreset::Moonlight ||
+           preset == PalettePreset::Solar;
 }
 
 inline bool isOrderedRampPalette(PalettePreset preset) {
@@ -159,6 +161,16 @@ inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
                 {236, 0, 6},      // 2: saturated Marathon signal red
                 {255, 18, 28},    // 3: blazing graphic red accent
                 {246, 224, 224}   // 4: warm glowing highlight white
+            };
+        case PalettePreset::Solar:
+            return {
+                {8, 10, 18},      // 0: deep storm-void obsidian indigo
+                {34, 34, 48},     // 1: brooding cathedral-cloud twilight slate
+                {108, 70, 32},    // 2: burnished antique bronze
+                {188, 128, 42},   // 3: sacred golden amber
+                {238, 188, 78},   // 4: radiant liquid sunlight gold
+                {255, 224, 118},  // 5: blazing solar-flare HUD gold
+                {254, 250, 238}   // 6: blinding heavenly sun-core white
             };
     }
     return {{20, 19, 24}, {245, 241, 232}};
@@ -473,6 +485,55 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
                             indices[idx] = 3; // silvery sea-mist trough
                         }
                     }
+                } else if (opt.palette == PalettePreset::Solar) {
+                    // Celestial Solar Chiaroscuro Rutt-Etra Modulation:
+                    // Storm obsidian -> brooding twilight slate Bayer stipple -> burnished bronze & golden amber waves
+                    // -> radiant liquid sunlight gold & blinding sun-core white ribbons!
+                    double Lp = std::pow(std::clamp(L, 0.0, 1.0), 1.14);
+                    if (Lp < 0.22) {
+                        double s = Lp / 0.22;
+                        if (s < 0.05) {
+                            indices[idx] = 0; // deep storm-void obsidian indigo
+                        } else {
+                            double f = (s - 0.05) / 0.95;
+                            indices[idx] = (f > ditherT) ? 1 : 0;
+                        }
+                    } else if (Lp < 0.42) {
+                        double t = (Lp - 0.22) / 0.20;
+                        double wMix = sstep(0.0, 0.85, t);
+                        double sig = mixd(ditherT, wave, wMix) + 0.14 * (1.0 - 0.35 * wMix) * (ditherT - 0.5);
+                        double bronzeTh = mixd(0.98, 0.20, std::pow(t, 0.92));
+                        if (sig > bronzeTh) {
+                            indices[idx] = 2; // burnished antique bronze
+                        } else if (t < 0.24 && (1.0 - t / 0.24) * 0.25 > ditherT && wave < 0.35) {
+                            indices[idx] = 0; // residual storm obsidian stipple
+                        } else {
+                            indices[idx] = 1; // brooding twilight slate
+                        }
+                    } else if (Lp < 0.66) {
+                        double t = (Lp - 0.42) / 0.24;
+                        double wJit = wave + 0.09 * (ditherT - 0.5);
+                        double amberTh = mixd(0.86, 0.16, t);
+                        double goldTh  = mixd(1.12, 0.62, t);
+                        if (wJit > goldTh) {
+                            indices[idx] = 4; // radiant liquid sunlight gold crest
+                        } else if (wJit > amberTh) {
+                            indices[idx] = 3; // sacred golden amber
+                        } else {
+                            indices[idx] = 2; // burnished bronze trough
+                        }
+                    } else {
+                        double h = std::clamp((Lp - 0.66) / 0.34, 0.0, 1.0);
+                        double whiteTh = mixd(0.92, 0.42, std::pow(h, 0.84));
+                        double wJit = wave + 0.08 * (ditherT - 0.5);
+                        if (wJit > whiteTh) {
+                            indices[idx] = 6; // blinding heavenly sun-core white ribbon
+                        } else if (wJit > mixd(0.28, 0.12, h)) {
+                            indices[idx] = 4; // radiant liquid sunlight gold body
+                        } else {
+                            indices[idx] = 3; // sacred amber trough
+                        }
+                    }
                 } else if (isMono) {
                     double lineStrength = sstep(0.12, 0.44, L);
                     double sig = L + 0.44 * lineStrength * (wave - 0.5) + 0.24 * (1.0 - 0.55 * lineStrength) * (ditherT - 0.5);
@@ -488,9 +549,11 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
         }
 
         // 3. Crisp geometric HUD L-bracket / square accents snapped to bright focal contours
-        //    (signal red on Marathon, glowing lantern gold on Moonlight — flickers smoothly when animated!)
+        //    (signal red on Marathon, lantern gold on Moonlight, solar flare gold on Solar)
         if (opt.glitchAccents &&
-            (opt.palette == PalettePreset::Marathon || opt.palette == PalettePreset::Moonlight)) {
+            (opt.palette == PalettePreset::Marathon ||
+             opt.palette == PalettePreset::Moonlight ||
+             opt.palette == PalettePreset::Solar)) {
             const uint8_t accentIdx = (opt.palette == PalettePreset::Marathon) ? 3 : 5;
             struct Candidate { int x, y; float score; };
             std::vector<Candidate> cands;
