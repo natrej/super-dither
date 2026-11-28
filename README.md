@@ -109,7 +109,7 @@ Pass `--gif` (or any `-o *.gif` output path) to generate a seamless looping anim
 | `--dpi <n>` | `300` | Physical DPI written to the PNG `pHYs` chunk |
 | `--dot-scale <n>` | `2` (`1` GIF) | Crisp dither dot block size in pixels (`1` = native 1px stipple) |
 | `--dither <mode>` | `atkinson` | `atkinson`, `floyd`, `jjn`, `stucki`, `bayer8`, or `modulation` (Rutt-Etra scanline halftone) |
-| `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `moonlight`, `etching`, `obsidian`, `brimstone`, `sanguine`, `marathon`, `solar` |
+| `--palette <preset>` | subject default | `ink`, `noir`, `cobalt`, `risograph`, `moonlight`, `etching`, `obsidian`, `brimstone`, `sanguine`, `marathon`, `solar`, `pastel` |
 | `--gamma <val>` | `1.0` | Pre-dither tonal gamma curve |
 | `--yaw <deg>` / `--pitch <deg>` | `0` | `[obj]` Model rotation around Y / X axes |
 | `--closeup` | off | `[dungeon]` Heroic close-up screaming skull & chained dungeon bust framing |

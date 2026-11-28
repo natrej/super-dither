@@ -44,7 +44,8 @@ enum class PalettePreset {
     Sanguine,  // 1-bit antique crimson ink on parchment
     Moonlight, // 7-color nocturnal shin-hanga indigo & lunar pearl
     Marathon,  // 5-tone cyber-engraving (void black, deep crimson, signal red, glitch red, stark white)
-    Solar      // 7-color celestial chiaroscuro (storm obsidian, twilight slate, bronze, amber, liquid gold, flare gold, sun-core white)
+    Solar,     // 7-color celestial chiaroscuro (storm obsidian, twilight slate, bronze, amber, liquid gold, flare gold, sun-core white)
+    Pastel     // 7-color soft archival risograph pastel (plum shadow, fawn cocoa, apricot peach, blush pink, sage mint, periwinkle sky, warm cream)
 };
 
 inline bool isDarkBackgroundPalette(PalettePreset preset) {
@@ -57,7 +58,8 @@ inline bool isMultiColorPalette(PalettePreset preset) {
     return preset == PalettePreset::Risograph ||
            preset == PalettePreset::Brimstone ||
            preset == PalettePreset::Moonlight ||
-           preset == PalettePreset::Solar;
+           preset == PalettePreset::Solar ||
+           preset == PalettePreset::Pastel;
 }
 
 inline bool isOrderedRampPalette(PalettePreset preset) {
@@ -171,6 +173,16 @@ inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
                 {238, 188, 78},   // 4: radiant liquid sunlight gold
                 {255, 224, 118},  // 5: blazing solar-flare HUD gold
                 {254, 250, 238}   // 6: blinding heavenly sun-core white
+            };
+        case PalettePreset::Pastel:
+            return {
+                {58, 48, 66},     // 0: soft plum-charcoal shadow
+                {142, 98, 86},    // 1: warm cocoa-rose fawn shadow
+                {222, 158, 134},  // 2: soft apricot-fawn peach
+                {242, 192, 206},  // 3: delicate blush petal pink
+                {156, 194, 166},  // 4: soft sage meadow mint
+                {184, 206, 234},  // 5: dreamy periwinkle-lavender sky mist
+                {250, 245, 236}   // 6: warm archival cream paper
             };
     }
     return {{20, 19, 24}, {245, 241, 232}};
