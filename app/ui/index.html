@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SUPER-DITHER — High-DPI Engraving &amp; Modulation Studio</title>
+  <meta name="description" content="Native desktop studio for museum-grade 300 DPI dithering, Rutt-Etra topographic modulation, 3D OBJ engraving, and looping GIFs." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Top Studio Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1 class="brand-title">SUPER-DITHER</h1>
+        <span class="brand-version">STUDIO 1.0</span>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Input source">
+        <button id="tab-image" class="mode-tab is-active" role="tab" aria-selected="true" data-mode="image">Image</button>
+        <button id="tab-prompt" class="mode-tab" role="tab" aria-selected="false" data-mode="prompt">Prompt</button>
+        <button id="tab-obj" class="mode-tab" role="tab" aria-selected="false" data-mode="obj">3D OBJ</button>
+        <button id="tab-scene" class="mode-tab" role="tab" aria-selected="false" data-mode="scene">Scenes</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="format-switch" role="group" aria-label="Output format">
+          <button id="fmt-png" class="format-btn is-active" data-format="png">PNG</button>
+          <button id="fmt-gif" class="format-btn" data-format="gif">GIF</button>
+        </div>
+        <button id="btn-settings" class="btn-ghost" title="API Keys &amp; Engine Settings">Keys</button>
+        <button id="btn-export" class="btn-primary">Export PNG</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Center Archival Lightbox -->
+      <section class="stage-pane" id="drop-zone" aria-label="Specimen preview canvas">
+        <div class="stage-surface" id="stage-surface">
+          <div class="drop-hint" id="drop-hint">
+            <span class="drop-hint-title">Drop PNG, JPG, WebP, or 3D .OBJ</span>
+          </div>
+
+          <div class="specimen-frame" id="specimen-frame">
+            <img id="preview-img" class="specimen-img" alt="Dithered preview output" />
+            <div class="compare-layer" id="compare-layer" hidden>
+              <img id="source-img" class="specimen-img" alt="Original source image" />
+            </div>
+            <div class="compare-handle" id="compare-handle" hidden>
+              <div class="compare-knob" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <div class="stage-busy" id="stage-busy" hidden>
+            <div class="busy-bar"></div>
+            <span id="busy-label">Rendering…</span>
+          </div>
+
+          <div class="stage-empty" id="stage-empty" hidden>
+            <p class="empty-heading">Load a specimen or enter a prompt</p>
+            <p class="empty-sub">Drop any image or <code>.obj</code> mesh here, or pick a built-in studio plate below.</p>
+          </div>
+        </div>
+
+        <!-- Bottom Specimen Toolbar -->
+        <footer class="stage-bar">
+          <div class="sample-strip" id="sample-strip" aria-label="Studio specimens"></div>
+
+          <div class="stage-controls">
+            <div class="view-group">
+              <button id="btn-view-fit" class="chip-btn is-active" data-zoom="fit">Fit</button>
+              <button id="btn-view-100" class="chip-btn" data-zoom="100">1:1</button>
+              <button id="btn-compare" class="chip-btn" title="Split compare original vs dithered">Compare</button>
+            </div>
+            <div class="telemetry" id="telemetry">Ready</div>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Right Studio Inspector -->
+      <aside class="inspector" aria-label="Render controls">
+        <!-- 1. Source Section -->
+        <section class="panel" id="panel-source">
+          <div class="panel-header">
+            <span class="panel-label">Source</span>
+            <span class="panel-meta" id="source-meta">Image</span>
+          </div>
+
+          <!-- Image Source Controls -->
+          <div class="source-group" data-for="image">
+            <div class="file-row">
+              <span class="file-name" id="image-file-name">No image selected</span>
+              <button id="btn-browse-image" class="btn-subtle">Open…</button>
+              <input id="file-input-image" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+            </div>
+          </div>
+
+          <!-- Prompt Source Controls -->
+          <div class="source-group" data-for="prompt" hidden>
+            <textarea id="prompt-input" class="prompt-box" rows="3" placeholder="e.g. a lone samurai standing in falling snow, dramatic chiaroscuro"></textarea>
+            <div class="field-row">
+              <label class="field-label" for="prompt-provider">Provider</label>
+              <select id="prompt-provider" class="select-input">
+                <option value="auto">Auto (API Key)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI Images</option>
+              </select>
+            </div>
+            <label class="toggle-row">
+              <span>Enhance studio lighting</span>
+              <input id="prompt-enhance" type="checkbox" checked />
+            </label>
+            <button id="btn-generate-prompt" class="btn-secondary full-width">Generate &amp; Dither</button>
+          </div>
+
+          <!-- 3D OBJ Source Controls -->
+          <div class="source-group" data-for="obj" hidden>
+            <div class="file-row">
+              <span class="file-name" id="obj-file-name">No .obj selected</span>
+              <button id="btn-browse-obj" class="btn-subtle">Open .obj…</button>
+              <input id="file-input-obj" type="file" accept=".obj" hidden />
+            </div>
+            <div class="slider-field">
+              <div class="slider-top">
+                <label for="obj-yaw">Yaw</label>
+                <span class="mono-val" id="obj-yaw-val">0°</span>
+              </div>
+              <input id="obj-yaw" type="range" min="-180" max="180" step="5" value="0" />
+            </div>
+            <div class="slider-field">
+              <div class="slider-top">
+                <label for="obj-pitch">Pitch</label>
+                <span class="mono-val" id="obj-pitch-val">0°</span>
+              </div>
+              <input id="obj-pitch" type="range" min="-60" max="60" step="5" value="0" />
+            </div>
+          </div>
+
+          <!-- Procedural Scene Controls -->
+          <div class="source-group" data-for="scene" hidden>
+            <div class="field-row">
+              <label class="field-label" for="scene-select">Scene</label>
+              <select id="scene-select" class="select-input">
+                <option value="dungeon">Dungeon Skeleton</option>
+                <option value="flower">Botanical Flower</option>
+                <option value="hell">Inferno / Hell</option>
+                <option value="moon">Moon Over Sea</option>
+              </select>
+            </div>
+            <label class="toggle-row" id="scene-closeup-row">
+              <span>Close-up skull bust</span>
+              <input id="scene-closeup" type="checkbox" checked />
+            </label>
+            <div class="slider-field" id="scene-openness-row" hidden>
+              <div class="slider-top">
+                <label for="scene-openness">Bloom Openness</label>
+                <span class="mono-val" id="scene-openness-val">1.00</span>
+              </div>
+              <input id="scene-openness" type="range" min="0.75" max="1.15" step="0.05" value="1.00" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Palette Section -->
+        <section class="panel">
+          <div class="panel-header">
+            <span class="panel-label">Palette</span>
+            <span class="panel-meta" id="palette-meta">Marathon</span>
+          </div>
+          <div class="palette-grid" id="palette-grid" role="radiogroup" aria-label="Color palettes"></div>
+        </section>
+
+        <!-- 3. Dither Algorithm Section -->
+        <section class="panel">
+          <div class="panel-header">
+            <span class="panel-label">Dither Engine</span>
+            <span class="panel-meta" id="dither-meta">Modulation</span>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="dither-select">Algorithm</label>
+            <select id="dither-select" class="select-input">
+              <option value="modulation">Modulation (Rutt-Etra)</option>
+              <option value="atkinson">Atkinson Stipple</option>
+              <option value="jjn">Jarvis-Judice-Ninke</option>
+              <option value="floyd">Floyd-Steinberg</option>
+              <option value="stucki">Stucki</option>
+              <option value="bayer8">Bayer 8×8 Ordered</option>
+            </select>
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-top">
+              <label for="dot-scale">Dot Scale</label>
+              <span class="mono-val" id="dot-scale-val">2 px</span>
+            </div>
+            <input id="dot-scale" type="range" min="1" max="6" step="1" value="2" />
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-top">
+              <label for="gamma-slider">Tonal Gamma</label>
+              <span class="mono-val" id="gamma-val">1.00</span>
+            </div>
+            <input id="gamma-slider" type="range" min="0.60" max="1.80" step="0.05" value="1.00" />
+          </div>
+
+          <label class="toggle-row">
+            <span>Archival plate border</span>
+            <input id="opt-border" type="checkbox" />
+          </label>
+          <label class="toggle-row" id="opt-glitch-row">
+            <span>HUD edge accents</span>
+            <input id="opt-glitch" type="checkbox" checked />
+          </label>
+          <label class="toggle-row" id="opt-serpentine-row">
+            <span>Serpentine scan</span>
+            <input id="opt-serpentine" type="checkbox" checked />
+          </label>
+        </section>
+
+        <!-- 4. Output & Print Spec Section -->
+        <section class="panel">
+          <div class="panel-header">
+            <span class="panel-label">Output Specification</span>
+            <span class="panel-meta mono-val" id="print-size-meta">8.0" × 10.0"</span>
+          </div>
+
+          <div class="preset-row" id="size-presets">
+            <button class="chip-btn is-active" data-preset="print300">300 DPI</button>
+            <button class="chip-btn" data-preset="print150">150 DPI</button>
+            <button class="chip-btn" data-preset="retro72">72 DPI</button>
+            <button class="chip-btn" data-preset="square">Square</button>
+          </div>
+
+          <div class="num-grid">
+            <label class="num-field">
+              <span>Width</span>
+              <input id="out-width" type="number" min="128" max="6000" step="1" value="2400" />
+            </label>
+            <label class="num-field">
+              <span>Height</span>
+              <input id="out-height" type="number" min="128" max="6000" step="1" value="3000" />
+            </label>
+            <label class="num-field" id="field-dpi">
+              <span>DPI</span>
+              <input id="out-dpi" type="number" min="36" max="1200" step="1" value="300" />
+            </label>
+          </div>
+
+          <div class="num-grid" id="gif-controls" hidden>
+            <label class="num-field">
+              <span>Frames</span>
+              <input id="gif-frames" type="number" min="4" max="60" step="1" value="24" />
+            </label>
+            <label class="num-field">
+              <span>FPS</span>
+              <input id="gif-fps" type="number" min="1" max="30" step="1" value="12" />
+            </label>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Settings Modal for --prompt API Keys -->
+  <dialog id="settings-dialog" class="modal">
+    <form method="dialog" class="modal-body" id="settings-form">
+      <div class="modal-head">
+        <h2>Prompt API Keys</h2>
+        <button type="button" id="btn-close-settings" class="btn-icon" aria-label="Close">×</button>
+      </div>
+      <p class="modal-copy">Stored locally in your app config directory. Only used when generating photorealistic subjects via <strong>Prompt</strong> mode.</p>
+      <label class="stack-field">
+        <span>Google Gemini API Key (recommended)</span>
+        <input id="key-gemini" type="password" autocomplete="off" placeholder="AIza…" />
+      </label>
+      <label class="stack-field">
+        <span>OpenAI API Key (optional)</span>
+        <input id="key-openai" type="password" autocomplete="off" placeholder="sk-…" />
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-settings" class="btn-subtle">Cancel</button>
+        <button type="submit" id="btn-save-settings" class="btn-primary">Save Keys</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Subtle Status Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

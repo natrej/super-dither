@@ -300,7 +300,7 @@ int main(int argc, char** argv) {
         const std::string basePath = keepBase
             ? cfg.saveBasePath
             : (std::filesystem::temp_directory_path() /
-               ("super_dither_base_" + std::to_string(getpid()) + ".png")).string();
+               ("super_dither_base_" + std::to_string(super_dither::currentProcessId()) + ".png")).string();
 
         super_dither::PromptGenConfig pcfg;
         pcfg.prompt = cfg.promptText;

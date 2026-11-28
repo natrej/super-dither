@@ -8,13 +8,29 @@ A self-contained **C++20 high-DPI dithering & engraving engine** for generating 
 | :---: | :---: | :---: | :---: | :---: |
 | ![Flower Ink](examples/flower_ink_atkinson_300dpi.png) | ![Hell Brimstone](examples/hell_brimstone_jjn_300dpi.png) | ![Moon Cobalt](examples/moon_cobalt_atkinson_300dpi.png) | ![Dungeon Etching](examples/dungeon_etching_atkinson_300dpi.png) | ![Dungeon Marathon](examples/dungeon_marathon_modulation_300dpi.png) |
 
-## Build
+## Build (CLI)
 
 Requires `g++` (C++20 with OpenMP) and `zlib` (`-lz`). Zero other third-party C++ dependencies (`--prompt` uses Python 3 standard library).
 
 ```bash
 make
 ```
+
+## Desktop App (macOS / Windows / Linux)
+
+`app/` packages the native C++20 `super-dither` engine inside a lightweight **Tauri v2** desktop studio with drag-and-drop image/OBJ support, split before/after comparison, live preview across all 12 palettes & 6 dither modes, looping GIF export, and local API key management for `--prompt`:
+
+```bash
+# 1. Native desktop app bundle (.dmg / .msi / .exe / .AppImage / .deb)
+cd app
+npm install
+npm run build
+
+# 2. Or launch the zero-dependency local studio UI immediately in a browser
+make && node app/dev-server.mjs
+```
+
+Pre-built macOS (Apple Silicon & Intel), Windows, and Linux installers are also built automatically via [`.github/workflows/build-desktop.yml`](.github/workflows/build-desktop.yml).
 
 ## Usage
 

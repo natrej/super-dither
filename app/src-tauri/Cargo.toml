@@ -1,0 +1,21 @@
+[package]
+name = "super-dither-desktop"
+version = "1.0.0"
+description = "Native desktop studio for super-dither high-DPI dithering, modulation, and animated GIFs"
+authors = ["natrej"]
+edition = "2021"
+
+[lib]
+name = "super_dither_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

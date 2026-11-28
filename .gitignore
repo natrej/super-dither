@@ -1,5 +1,12 @@
 super-dither
+super-dither.exe
 *.o
 *.d
 output/
 .DS_Store
+app/node_modules/
+app/src-tauri/target/
+app/src-tauri/binaries/
+app/src-tauri/resources/
+__pycache__/
+*.pyc
