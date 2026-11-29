@@ -40,8 +40,19 @@ function buildEngine(outputBinary, triple) {
 
   if (process.platform === 'darwin') {
     const archFlag = triple.startsWith('aarch64') ? 'arm64' : 'x86_64';
+    const minMacOS = process.env.MACOSX_DEPLOYMENT_TARGET || '11.0';
     // Link only Apple system frameworks/libz so the bundled .dmg runs on any Mac without Homebrew
-    const args = ['-std=c++20', '-O3', '-arch', archFlag, srcMain, '-o', outputBinary, '-lz'];
+    const args = [
+      '-std=c++20',
+      '-O3',
+      '-arch',
+      archFlag,
+      `-mmacosx-version-min=${minMacOS}`,
+      srcMain,
+      '-o',
+      outputBinary,
+      '-lz'
+    ];
     console.log('[prepare-sidecar] clang++', args.join(' '));
     execFileSync('clang++', args, { stdio: 'inherit', cwd: repoRoot });
   } else if (process.platform === 'win32') {
