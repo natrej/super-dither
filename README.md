@@ -6,9 +6,14 @@ A fast, self-contained **C++20 dithering & engraving engine** packaged in a ligh
 
 Grab the latest native desktop installer from **[GitHub Releases](https://github.com/natrej/super-dither/releases)**:
 
-- **macOS**: `.dmg` (Apple Silicon & Intel)
+- **macOS**: `.dmg` (Apple Silicon & Intel, macOS 11+)
 - **Windows**: `.exe` (personal) or `.msi` (enterprise)
 - **Linux**: `.deb` or `.AppImage`
+
+> **macOS first launch:** The macOS `.dmg` builds are ad-hoc signed (not Apple-notarized). If macOS warns that the app is damaged or can't be opened after dragging it to **Applications**, run:
+> ```bash
+> xattr -cr "/Applications/Super Dither.app"
+> ```
 
 ## CLI Quick Start
 
