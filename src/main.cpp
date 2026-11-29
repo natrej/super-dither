@@ -8,6 +8,7 @@
 #include "scene.hpp"
 #include "svg_writer.hpp"
 #include "tone.hpp"
+#include "watermark.hpp"
 #include "scenes/flower_scene.hpp"
 #include "scenes/hell_scene.hpp"
 #include "scenes/moon_sea_scene.hpp"
@@ -56,6 +57,8 @@ struct CliConfig {
     super_dither::ToneOptions tone;
     std::vector<super_dither::RGB8> customColors;
     int extractPaletteCount = 0;
+    std::string verifyWatermarkPath;
+    bool jsonOutput = false;
     std::optional<uint64_t> seed;
     std::optional<bool> drawBorder;
     super_dither::DitherMethod dither = super_dither::DitherMethod::Atkinson;
@@ -209,6 +212,10 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.paletteName = "custom";
         } else if (arg == "--extract-palette") {
             cfg.extractPaletteCount = std::clamp(std::stoi(needVal(arg)), 2, 16);
+        } else if (arg == "--verify-watermark") {
+            cfg.verifyWatermarkPath = needVal(arg);
+        } else if (arg == "--json") {
+            cfg.jsonOutput = true;
         } else if (arg == "--openness") {
             cfg.openness = std::stod(needVal(arg));
         } else if (arg == "--yaw") {
@@ -323,6 +330,40 @@ int main(int argc, char** argv) {
     CliConfig cfg;
     if (!parseArgs(argc, argv, cfg)) {
         return 0;
+    }
+
+    // Fast utility mode: verify hidden origin watermark in PNG / GIF / SVG
+    if (!cfg.verifyWatermarkPath.empty()) {
+        try {
+            auto res = super_dither::verifyWatermarkFile(cfg.verifyWatermarkPath);
+            if (cfg.jsonOutput) {
+                std::cout << super_dither::watermarkResultToJson(res) << "\n";
+                return 0;
+            }
+            std::cout << "Watermark Verification: " << (res.verified ? "VERIFIED" : "NOT FOUND") << "\n";
+            if (res.verified) {
+                std::cout << "  Origin         : " << res.origin << "\n";
+            }
+            std::cout << "  File           : " << cfg.verifyWatermarkPath << " (" << res.fileFormat;
+            if (res.width > 0 && res.height > 0) {
+                std::cout << ", " << res.width << "x" << res.height;
+            }
+            std::cout << ")\n";
+            std::cout << std::fixed << std::setprecision(2);
+            std::cout << "  Layer 1 (Meta) : " << (res.metadata.detected ? ("MATCH — " + res.metadata.detail) : "none") << "\n";
+            std::cout << "  Layer 2 (Scale): "
+                      << (res.globalVisual.detected ? ("MATCH — " + res.globalVisual.detail) : "no match")
+                      << " (z=" << res.globalVisual.zScore << "σ"
+                      << (res.globalVisual.inverted ? ", inverted" : "") << ")\n";
+            std::cout << "  Layer 3 (Tiled): "
+                      << (res.tiledVisual.detected ? ("MATCH — " + res.tiledVisual.detail) : "no match")
+                      << " (z=" << res.tiledVisual.zScore << "σ"
+                      << (res.tiledVisual.inverted ? ", inverted" : "") << ")\n";
+            return res.verified ? 0 : 2;
+        } catch (const std::exception& e) {
+            std::cerr << "Watermark verification error: " << e.what() << "\n";
+            return 1;
+        }
     }
 
     // Fast utility mode: extract dominant hex palette from an image and print JSON array
