@@ -29,12 +29,6 @@ pub struct RenderRequest {
     pub prompt_provider: String,
     #[serde(default)]
     pub raw_prompt: bool,
-    #[serde(default = "default_scene")]
-    pub scene_name: String,
-    #[serde(default)]
-    pub scene_closeup: bool,
-    #[serde(default = "default_one")]
-    pub scene_openness: f64,
     #[serde(default = "default_palette")]
     pub palette: String,
     #[serde(default = "default_dither")]
@@ -62,7 +56,6 @@ pub struct RenderRequest {
 }
 
 fn default_provider() -> String { "auto".into() }
-fn default_scene() -> String { "dungeon".into() }
 fn default_palette() -> String { "marathon".into() }
 fn default_dither() -> String { "modulation".into() }
 fn default_one() -> f64 { 1.0 }
@@ -98,23 +91,6 @@ pub struct StagedFileResponse {
     pub path: String,
     pub filename: String,
     pub preview_url: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SampleItem {
-    pub label: String,
-    pub filename: String,
-    pub path: String,
-    pub preview_url: String,
-    pub default_palette: String,
-    pub default_dither: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SamplesResponse {
-    pub samples: Vec<SampleItem>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -195,15 +171,21 @@ fn resolve_engine_binary() -> Result<PathBuf, String> {
     Err("Bundled super-dither engine binary was not found. Run `npm run prepare:sidecar` first.".into())
 }
 
-fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Vec<String> {
+fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = Vec::new();
 
     match req.mode.as_str() {
         "image" => {
+            if req.image_path.trim().is_empty() {
+                return Err("Please select an image first.".into());
+            }
             args.push("--image".into());
             args.push(req.image_path.clone());
         }
         "obj" => {
+            if req.obj_path.trim().is_empty() {
+                return Err("Please select a .obj 3D mesh first.".into());
+            }
             args.push("--obj".into());
             args.push(req.obj_path.clone());
             args.push("--yaw".into());
@@ -212,6 +194,9 @@ fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Vec<String> {
             args.push(format!("{:.2}", req.obj_pitch));
         }
         "prompt" => {
+            if req.prompt_text.trim().is_empty() {
+                return Err("Please enter a prompt first.".into());
+            }
             args.push("--prompt".into());
             args.push(req.prompt_text.clone());
             args.push("--provider".into());
@@ -220,16 +205,8 @@ fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Vec<String> {
                 args.push("--raw-prompt".into());
             }
         }
-        _ => {
-            args.push("--scene".into());
-            args.push(req.scene_name.clone());
-            if req.scene_name == "dungeon" && req.scene_closeup {
-                args.push("--closeup".into());
-            }
-            if req.scene_name == "flower" {
-                args.push("--openness".into());
-                args.push(format!("{:.2}", req.scene_openness));
-            }
+        other => {
+            return Err(format!("Unsupported render mode: {other}"));
         }
     }
 
@@ -263,12 +240,12 @@ fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Vec<String> {
     }
     args.push("-o".into());
     args.push(out_path.to_string_lossy().to_string());
-    args
+    Ok(args)
 }
 
 fn invoke_engine(app: &AppHandle, req: &RenderRequest, out_path: &Path) -> Result<(), String> {
     let bin = resolve_engine_binary()?;
-    let args = build_cli_args(req, out_path);
+    let args = build_cli_args(req, out_path)?;
     let keys = load_keys_internal(app);
 
     let mut cmd = Command::new(&bin);
@@ -468,61 +445,6 @@ async fn stage_upload(
 }
 
 #[tauri::command]
-fn list_samples(app: AppHandle) -> SamplesResponse {
-    let specs = [
-        ("dungeon_skeleton_photo.png", "Dungeon Skull", "marathon", "modulation"),
-        ("werewolf_photo.png", "Werewolf", "marathon", "modulation"),
-        ("moonlight_sea_photo.png", "Moonlight Sea", "moonlight", "modulation"),
-        ("sun_heavens_photo.png", "Sun Heavens", "solar", "atkinson"),
-        ("baby_deer_photo.png", "Baby Deer", "pastel", "jjn"),
-    ];
-
-    let mut search_dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(res_dir) = app.path().resource_dir() {
-        search_dirs.push(res_dir.join("resources").join("assets"));
-        search_dirs.push(res_dir.join("assets"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        search_dirs.push(cwd.join("assets"));
-        search_dirs.push(cwd.join("..").join("assets"));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            search_dirs.push(dir.join("assets"));
-            search_dirs.push(dir.join("resources").join("assets"));
-            search_dirs.push(dir.join("..").join("Resources").join("resources").join("assets"));
-            search_dirs.push(dir.join("..").join("Resources").join("assets"));
-            search_dirs.push(dir.join("..").join("..").join("assets"));
-        }
-    }
-
-    let mut samples = Vec::new();
-    for (file, label, pal, dither) in specs {
-        if let Some(found) = search_dirs.iter().map(|d| d.join(file)).find(|p| p.is_file()) {
-            let preview_url = fs::read(&found)
-                .ok()
-                .map(|b| {
-                    format!(
-                        "data:image/png;base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(b)
-                    )
-                })
-                .unwrap_or_default();
-            samples.push(SampleItem {
-                label: label.into(),
-                filename: file.into(),
-                path: found.to_string_lossy().to_string(),
-                preview_url,
-                default_palette: pal.into(),
-                default_dither: dither.into(),
-            });
-        }
-    }
-
-    SamplesResponse { samples }
-}
-
-#[tauri::command]
 fn get_settings(app: AppHandle) -> ApiKeys {
     load_keys_internal(&app)
 }
@@ -551,7 +473,6 @@ pub fn run() {
             export_file,
             pick_input_file,
             stage_upload,
-            list_samples,
             get_settings,
             save_settings
         ])

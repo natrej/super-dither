@@ -74,16 +74,4 @@ fs.copyFileSync(
   path.join(resDir, 'generate_base.py')
 );
 
-// Bundle studio specimen photographs so standalone desktop installs have instant samples
-const assetsSrc = path.join(repoRoot, 'assets');
-const assetsDest = path.join(appDir, 'src-tauri', 'resources', 'assets');
-fs.mkdirSync(assetsDest, { recursive: true });
-if (fs.existsSync(assetsSrc)) {
-  for (const name of fs.readdirSync(assetsSrc)) {
-    if (name.endsWith('.png')) {
-      fs.copyFileSync(path.join(assetsSrc, name), path.join(assetsDest, name));
-    }
-  }
-}
-
 console.log(`[prepare-sidecar] Ready: ${sidecarPath}`);

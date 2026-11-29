@@ -30,8 +30,7 @@
       "binaries/super-dither"
     ],
     "resources": [
-      "resources/scripts/generate_base.py",
-      "resources/assets/*"
+      "resources/scripts/generate_base.py"
     ],
     "icon": [
       "icons/32x32.png",

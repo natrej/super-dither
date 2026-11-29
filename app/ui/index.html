@@ -21,7 +21,6 @@
         <button id="tab-image" class="mode-tab is-active" role="tab" aria-selected="true" data-mode="image">Image</button>
         <button id="tab-prompt" class="mode-tab" role="tab" aria-selected="false" data-mode="prompt">Prompt</button>
         <button id="tab-obj" class="mode-tab" role="tab" aria-selected="false" data-mode="obj">3D OBJ</button>
-        <button id="tab-scene" class="mode-tab" role="tab" aria-selected="false" data-mode="scene">Scenes</button>
       </nav>
 
       <div class="topbar-actions">
@@ -37,13 +36,13 @@
     <!-- Main Workspace -->
     <main class="workspace">
       <!-- Center Archival Lightbox -->
-      <section class="stage-pane" id="drop-zone" aria-label="Specimen preview canvas">
+      <section class="stage-pane" id="drop-zone" aria-label="Preview canvas">
         <div class="stage-surface" id="stage-surface">
           <div class="drop-hint" id="drop-hint">
             <span class="drop-hint-title">Drop PNG, JPG, WebP, or 3D .OBJ</span>
           </div>
 
-          <div class="specimen-frame" id="specimen-frame">
+          <div class="specimen-frame" id="specimen-frame" hidden>
             <img id="preview-img" class="specimen-img" alt="Dithered preview output" />
             <div class="compare-layer" id="compare-layer" hidden>
               <img id="source-img" class="specimen-img" alt="Original source image" />
@@ -58,24 +57,24 @@
             <span id="busy-label">Rendering…</span>
           </div>
 
-          <div class="stage-empty" id="stage-empty" hidden>
-            <p class="empty-heading">Load a specimen or enter a prompt</p>
-            <p class="empty-sub">Drop any image or <code>.obj</code> mesh here, or pick a built-in studio plate below.</p>
+          <div class="stage-empty" id="stage-empty">
+            <p class="empty-heading">Drop an image or 3D .OBJ to begin</p>
+            <p class="empty-sub">Supports PNG, JPG, WebP, and Wavefront <code>.obj</code> meshes — or generate from text in Prompt mode.</p>
+            <div class="empty-actions">
+              <button id="btn-empty-open" class="btn-primary" type="button">Open Image…</button>
+              <button id="btn-empty-prompt" class="btn-subtle" type="button">Use Prompt</button>
+            </div>
           </div>
         </div>
 
-        <!-- Bottom Specimen Toolbar -->
+        <!-- Bottom Stage Toolbar -->
         <footer class="stage-bar">
-          <div class="sample-strip" id="sample-strip" aria-label="Studio specimens"></div>
-
-          <div class="stage-controls">
-            <div class="view-group">
-              <button id="btn-view-fit" class="chip-btn is-active" data-zoom="fit">Fit</button>
-              <button id="btn-view-100" class="chip-btn" data-zoom="100">1:1</button>
-              <button id="btn-compare" class="chip-btn" title="Split compare original vs dithered">Compare</button>
-            </div>
-            <div class="telemetry" id="telemetry">Ready</div>
+          <div class="view-group">
+            <button id="btn-view-fit" class="chip-btn is-active" data-zoom="fit">Fit</button>
+            <button id="btn-view-100" class="chip-btn" data-zoom="100">1:1</button>
+            <button id="btn-compare" class="chip-btn" title="Split compare original vs dithered">Compare</button>
           </div>
+          <div class="telemetry" id="telemetry">Ready</div>
         </footer>
       </section>
 
@@ -99,7 +98,7 @@
 
           <!-- Prompt Source Controls -->
           <div class="source-group" data-for="prompt" hidden>
-            <textarea id="prompt-input" class="prompt-box" rows="3" placeholder="e.g. a lone samurai standing in falling snow, dramatic chiaroscuro"></textarea>
+            <textarea id="prompt-input" class="prompt-box" rows="3" placeholder="Describe any subject, lighting, or composition…"></textarea>
             <div class="field-row">
               <label class="field-label" for="prompt-provider">Provider</label>
               <select id="prompt-provider" class="select-input">
@@ -135,30 +134,6 @@
                 <span class="mono-val" id="obj-pitch-val">0°</span>
               </div>
               <input id="obj-pitch" type="range" min="-60" max="60" step="5" value="0" />
-            </div>
-          </div>
-
-          <!-- Procedural Scene Controls -->
-          <div class="source-group" data-for="scene" hidden>
-            <div class="field-row">
-              <label class="field-label" for="scene-select">Scene</label>
-              <select id="scene-select" class="select-input">
-                <option value="dungeon">Dungeon Skeleton</option>
-                <option value="flower">Botanical Flower</option>
-                <option value="hell">Inferno / Hell</option>
-                <option value="moon">Moon Over Sea</option>
-              </select>
-            </div>
-            <label class="toggle-row" id="scene-closeup-row">
-              <span>Close-up skull bust</span>
-              <input id="scene-closeup" type="checkbox" checked />
-            </label>
-            <div class="slider-field" id="scene-openness-row" hidden>
-              <div class="slider-top">
-                <label for="scene-openness">Bloom Openness</label>
-                <span class="mono-val" id="scene-openness-val">1.00</span>
-              </div>
-              <input id="scene-openness" type="range" min="0.75" max="1.15" step="0.05" value="1.00" />
             </div>
           </div>
         </section>

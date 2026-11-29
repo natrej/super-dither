@@ -43,7 +43,7 @@ async function backendInvoke(cmd, payload = {}) {
 }
 
 const state = {
-  mode: 'image',          // image | prompt | obj | scene
+  mode: 'image',          // image | prompt | obj
   format: 'png',          // png | gif
   imagePath: '',
   imageLabel: '',
@@ -55,9 +55,6 @@ const state = {
   promptText: '',
   promptProvider: 'auto',
   promptEnhance: true,
-  sceneName: 'dungeon',
-  sceneCloseup: true,
-  sceneOpenness: 1.0,
   palette: 'marathon',
   dither: 'modulation',
   dotScale: 2,
@@ -73,7 +70,6 @@ const state = {
   zoom: 'fit',
   compare: false,
   comparePct: 50,
-  samples: [],
   renderSeq: 0,
   debounceTimer: null
 };
@@ -93,7 +89,8 @@ const el = {
   stageBusy: document.getElementById('stage-busy'),
   busyLabel: document.getElementById('busy-label'),
   stageEmpty: document.getElementById('stage-empty'),
-  sampleStrip: document.getElementById('sample-strip'),
+  btnEmptyOpen: document.getElementById('btn-empty-open'),
+  btnEmptyPrompt: document.getElementById('btn-empty-prompt'),
   telemetry: document.getElementById('telemetry'),
   sourceMeta: document.getElementById('source-meta'),
   sourceGroups: document.querySelectorAll('.source-group'),
@@ -111,12 +108,6 @@ const el = {
   objYawVal: document.getElementById('obj-yaw-val'),
   objPitch: document.getElementById('obj-pitch'),
   objPitchVal: document.getElementById('obj-pitch-val'),
-  sceneSelect: document.getElementById('scene-select'),
-  sceneCloseupRow: document.getElementById('scene-closeup-row'),
-  sceneCloseup: document.getElementById('scene-closeup'),
-  sceneOpennessRow: document.getElementById('scene-openness-row'),
-  sceneOpenness: document.getElementById('scene-openness'),
-  sceneOpennessVal: document.getElementById('scene-openness-val'),
   paletteGrid: document.getElementById('palette-grid'),
   paletteMeta: document.getElementById('palette-meta'),
   ditherSelect: document.getElementById('dither-select'),
@@ -193,27 +184,6 @@ function buildPaletteGrid() {
   }
 }
 
-function buildSampleStrip() {
-  el.sampleStrip.innerHTML = '';
-  for (const s of state.samples) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'chip-btn' + (state.mode === 'image' && state.imagePath === s.path ? ' is-active' : '');
-    btn.textContent = s.label;
-    btn.addEventListener('click', () => {
-      state.mode = 'image';
-      state.imagePath = s.path;
-      state.imageLabel = s.filename;
-      state.imageDataUrl = s.previewUrl || '';
-      if (s.defaultPalette) state.palette = s.defaultPalette;
-      if (s.defaultDither) state.dither = s.defaultDither;
-      syncUI();
-      scheduleRender(true);
-    });
-    el.sampleStrip.appendChild(btn);
-  }
-}
-
 function syncUI() {
   // Mode tabs
   el.tabs.forEach((t) => {
@@ -224,7 +194,7 @@ function syncUI() {
   el.sourceGroups.forEach((g) => {
     g.hidden = g.dataset.for !== state.mode;
   });
-  const modeNames = { image: 'Image', prompt: 'AI Prompt', obj: '3D Mesh', scene: 'Procedural' };
+  const modeNames = { image: 'Image', prompt: 'AI Prompt', obj: '3D Mesh' };
   el.sourceMeta.textContent = modeNames[state.mode];
 
   // Format switch
@@ -236,8 +206,6 @@ function syncUI() {
   // Source fields
   el.imageFileName.textContent = state.imageLabel || 'No image selected';
   el.objFileName.textContent = state.objLabel || 'No .obj selected';
-  el.sceneCloseupRow.hidden = state.sceneName !== 'dungeon';
-  el.sceneOpennessRow.hidden = state.sceneName !== 'flower';
 
   // Palette cards
   const palObj = PALETTES.find((p) => p.id === state.palette);
@@ -305,8 +273,6 @@ function syncUI() {
   el.btnViewFit.classList.toggle('is-active', state.zoom === 'fit');
   el.btnView100.classList.toggle('is-active', state.zoom === '100');
   el.specimenFrame.classList.toggle('is-zoom-100', state.zoom === '100');
-
-  buildSampleStrip();
 }
 
 function applyCompareSplit(pct) {
@@ -346,9 +312,6 @@ function buildRenderRequest(isExport = false) {
     promptText: state.promptText,
     promptProvider: state.promptProvider,
     rawPrompt: !state.promptEnhance,
-    sceneName: state.sceneName,
-    sceneCloseup: state.sceneCloseup,
-    sceneOpenness: state.sceneOpenness,
     palette: state.palette,
     dither: state.dither,
     dotScale: rDot,
@@ -612,20 +575,12 @@ function wireEvents() {
     scheduleRender();
   });
 
-  // Scene controls
-  el.sceneSelect.addEventListener('change', () => {
-    state.sceneName = el.sceneSelect.value;
+  // Empty-state quick actions
+  el.btnEmptyOpen.addEventListener('click', () => openNativeFilePicker('image'));
+  el.btnEmptyPrompt.addEventListener('click', () => {
+    state.mode = 'prompt';
     syncUI();
-    scheduleRender(true);
-  });
-  el.sceneCloseup.addEventListener('change', () => {
-    state.sceneCloseup = el.sceneCloseup.checked;
-    scheduleRender(true);
-  });
-  el.sceneOpenness.addEventListener('input', () => {
-    state.sceneOpenness = Number(el.sceneOpenness.value);
-    el.sceneOpennessVal.textContent = state.sceneOpenness.toFixed(2);
-    scheduleRender();
+    el.promptInput.focus();
   });
 
   // Dither engine controls
@@ -737,33 +692,12 @@ function wireEvents() {
   });
 }
 
-async function init() {
+function init() {
   buildPaletteGrid();
   wireEvents();
   syncUI();
-
-  try {
-    const res = await backendInvoke('list_samples');
-    state.samples = res.samples || [];
-    if (state.samples.length > 0) {
-      const first = state.samples[0];
-      state.imagePath = first.path;
-      state.imageLabel = first.filename;
-      state.imageDataUrl = first.previewUrl || '';
-      state.palette = first.defaultPalette || 'marathon';
-      state.dither = first.defaultDither || 'modulation';
-    }
-  } catch (err) {
-    console.warn('Could not load studio samples:', err);
-  }
-
-  syncUI();
-  if (state.imagePath) {
-    scheduleRender(true);
-  } else {
-    el.specimenFrame.hidden = true;
-    el.stageEmpty.hidden = false;
-  }
+  el.specimenFrame.hidden = true;
+  el.stageEmpty.hidden = false;
 }
 
 init();

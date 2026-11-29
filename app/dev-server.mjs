@@ -16,7 +16,6 @@ const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 const uiDir = path.join(__dirname, 'ui');
-const assetsDir = path.join(repoRoot, 'assets');
 const binaryPath = path.join(repoRoot, process.platform === 'win32' ? 'super-dither.exe' : 'super-dither');
 const tmpDir = path.join(os.tmpdir(), 'super-dither-studio');
 const settingsPath = path.join(os.homedir(), '.config', 'super-dither-studio', 'keys.json');
@@ -32,14 +31,6 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json'
 };
-
-const BUILTIN_SAMPLES = [
-  { file: 'dungeon_skeleton_photo.png', label: 'Dungeon Skull',  defaultPalette: 'marathon',  defaultDither: 'modulation' },
-  { file: 'werewolf_photo.png',         label: 'Werewolf',       defaultPalette: 'marathon',  defaultDither: 'modulation' },
-  { file: 'moonlight_sea_photo.png',    label: 'Moonlight Sea',  defaultPalette: 'moonlight', defaultDither: 'modulation' },
-  { file: 'sun_heavens_photo.png',      label: 'Sun Heavens',    defaultPalette: 'solar',     defaultDither: 'atkinson' },
-  { file: 'baby_deer_photo.png',        label: 'Baby Deer',      defaultPalette: 'pastel',    defaultDither: 'jjn' }
-];
 
 function loadKeys() {
   try {
@@ -73,16 +64,17 @@ function readJsonBody(req) {
 function buildCliArgs(req, outPath) {
   const args = [];
   if (req.mode === 'image') {
+    if (!req.imagePath) throw new Error('Please select an image first.');
     args.push('--image', req.imagePath);
   } else if (req.mode === 'obj') {
+    if (!req.objPath) throw new Error('Please select a .obj 3D mesh first.');
     args.push('--obj', req.objPath, '--yaw', String(req.objYaw || 0), '--pitch', String(req.objPitch || 0));
   } else if (req.mode === 'prompt') {
+    if (!req.promptText) throw new Error('Please enter a prompt first.');
     args.push('--prompt', req.promptText, '--provider', req.promptProvider || 'auto');
     if (req.rawPrompt) args.push('--raw-prompt');
   } else {
-    args.push('--scene', req.sceneName || 'dungeon');
-    if (req.sceneName === 'dungeon' && req.sceneCloseup) args.push('--closeup');
-    if (req.sceneName === 'flower') args.push('--openness', String(req.sceneOpenness || 1.0));
+    throw new Error(`Unsupported render mode: ${req.mode}`);
   }
 
   args.push(
@@ -131,24 +123,6 @@ async function runSuperDither(req) {
 }
 
 async function handleApi(cmd, body) {
-  if (cmd === 'list_samples') {
-    const samples = [];
-    for (const s of BUILTIN_SAMPLES) {
-      const full = path.join(assetsDir, s.file);
-      if (fs.existsSync(full)) {
-        samples.push({
-          label: s.label,
-          filename: s.file,
-          path: full,
-          previewUrl: `/assets/${s.file}`,
-          defaultPalette: s.defaultPalette,
-          defaultDither: s.defaultDither
-        });
-      }
-    }
-    return { samples };
-  }
-
   if (cmd === 'stage_upload') {
     const safeName = path.basename(body.filename || 'upload.png').replace(/[^a-zA-Z0-9._-]/g, '_');
     const rawBuf = Buffer.from(body.dataBase64 || '', 'base64');
@@ -210,16 +184,6 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(json) });
       res.end(json);
       return;
-    }
-
-    if (urlPath.startsWith('/assets/')) {
-      const assetName = path.basename(urlPath);
-      const assetPath = path.join(assetsDir, assetName);
-      if (fs.existsSync(assetPath)) {
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(assetPath)] || 'application/octet-stream' });
-        fs.createReadStream(assetPath).pipe(res);
-        return;
-      }
     }
 
     const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
