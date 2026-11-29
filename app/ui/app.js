@@ -28,7 +28,11 @@ const isTauri = () => Boolean(window.__TAURI_INTERNALS__ && typeof window.__TAUR
 
 async function backendInvoke(cmd, payload = {}) {
   if (isTauri()) {
-    return window.__TAURI_INTERNALS__.invoke(cmd, payload);
+    try {
+      return await window.__TAURI_INTERNALS__.invoke(cmd, payload);
+    } catch (e) {
+      throw new Error(typeof e === 'string' ? e : (e?.message || String(e)));
+    }
   }
   const resp = await fetch(`/api/${cmd}`, {
     method: 'POST',
@@ -518,7 +522,7 @@ function syncUI() {
   }
 
   // Compare toggle
-  const canCompare = (state.mode === 'image' || state.mode === 'video') && Boolean(state.imageDataUrl) && state.format !== 'gif';
+  const canCompare = (state.mode === 'image' || state.mode === 'video' || state.mode === 'prompt') && Boolean(state.imageDataUrl) && state.format !== 'gif';
   el.btnCompare.disabled = !canCompare;
   if (!canCompare && state.compare) state.compare = false;
   el.btnCompare.classList.toggle('is-active', state.compare);
@@ -544,7 +548,7 @@ function applyCompareSplit(pct) {
   el.compareHandle.style.left = `${state.comparePct}%`;
 }
 
-function buildRenderRequest(isExport = false) {
+function buildRenderRequest(isExport = false, forcePromptGen = false) {
   const aspect = state.width / Math.max(1, state.height);
   let rw = state.width;
   let rh = state.height;
@@ -564,8 +568,14 @@ function buildRenderRequest(isExport = false) {
     }
   }
 
+  const effectiveMode = state.mode === 'batch'
+    ? 'image'
+    : (state.mode === 'prompt' && !forcePromptGen && state.imagePath)
+      ? 'image'
+      : state.mode;
+
   return {
-    mode: state.mode === 'batch' ? 'image' : state.mode,
+    mode: effectiveMode,
     format: state.format,
     imagePath: state.imagePath,
     videoFramesDir: state.videoFramesDir,
@@ -600,7 +610,8 @@ function buildRenderRequest(isExport = false) {
 }
 
 function scheduleRender(immediate = false) {
-  if (state.mode === 'prompt' || state.mode === 'batch') return;
+  if (state.mode === 'batch') return;
+  if (state.mode === 'prompt' && !state.imagePath) return;
   if (state.mode === 'image' && !state.imagePath) {
     el.specimenFrame.hidden = true;
     el.stageEmpty.hidden = false;
@@ -617,14 +628,15 @@ function scheduleRender(immediate = false) {
     return;
   }
   clearTimeout(state.debounceTimer);
-  state.debounceTimer = setTimeout(() => runPreviewRender(), immediate ? 10 : 150);
+  state.debounceTimer = setTimeout(() => runPreviewRender(false), immediate ? 10 : 150);
 }
 
-async function runPreviewRender() {
+async function runPreviewRender(forcePromptGen = false) {
   const seq = ++state.renderSeq;
   el.stageEmpty.hidden = true;
   el.stageBusy.hidden = false;
-  el.busyLabel.textContent = state.mode === 'prompt'
+  const isPromptCall = state.mode === 'prompt' && (forcePromptGen || !state.imagePath);
+  el.busyLabel.textContent = isPromptCall
     ? 'Generating photorealistic plate & dithering…'
     : state.format === 'gif'
       ? (state.mode === 'obj' ? 'Rendering 360° turntable GIF…' : 'Encoding looping GIF…')
@@ -633,10 +645,19 @@ async function runPreviewRender() {
         : 'Rendering preview…';
 
   try {
-    const req = buildRenderRequest(false);
+    const req = buildRenderRequest(false, forcePromptGen);
     const t0 = performance.now();
     const res = await backendInvoke('render_dither', { req });
     if (seq !== state.renderSeq) return;
+
+    if (res.sourceImagePath) {
+      state.imagePath = res.sourceImagePath;
+      state.imageLabel = 'Generated prompt plate';
+      if (res.sourceDataUrl) state.imageDataUrl = res.sourceDataUrl;
+      if (res.naturalWidth) state.naturalWidth = res.naturalWidth;
+      if (res.naturalHeight) state.naturalHeight = res.naturalHeight;
+      syncUI();
+    }
 
     state.lastRenderedDataUrl = res.dataUrl;
     el.specimenFrame.hidden = false;
@@ -653,7 +674,7 @@ async function runPreviewRender() {
     el.telemetry.textContent = `${fmtTag} · ${kb} KB · ${elapsed}ms`;
   } catch (err) {
     if (seq !== state.renderSeq) return;
-    showToast(err.message || 'Render failed', 4800);
+    showToast(err.message || 'Render failed', 7500);
     el.telemetry.textContent = 'Error';
   } finally {
     if (seq === state.renderSeq) el.stageBusy.hidden = true;
@@ -1092,7 +1113,7 @@ function wireEvents() {
   el.btnGeneratePrompt.addEventListener('click', () => {
     state.promptText = el.promptInput.value.trim();
     if (!state.promptText) { showToast('Describe a subject first.'); return; }
-    runPreviewRender();
+    runPreviewRender(true);
   });
 
   // 3D OBJ Sliders + Direct Interactive Canvas Drag-Orbit!

@@ -101,6 +101,14 @@ pub struct RenderResponse {
     pub width: i32,
     pub height: i32,
     pub suggested_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_image_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_data_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub natural_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub natural_height: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -600,6 +608,307 @@ fn stage_media_bytes(
     })
 }
 
+fn pick_aspect_ratio(w: i32, h: i32) -> &'static str {
+    let r = (w.max(1) as f64) / (h.max(1) as f64);
+    let choices = [
+        ("1:1", 1.0_f64),
+        ("3:4", 0.75),
+        ("4:3", 4.0 / 3.0),
+        ("2:3", 2.0 / 3.0),
+        ("3:2", 1.5),
+        ("9:16", 9.0 / 16.0),
+        ("16:9", 16.0 / 9.0),
+    ];
+    let mut best = "3:4";
+    let mut best_diff = 1e9_f64;
+    for (label, ratio) in choices {
+        let d = (r - ratio).abs();
+        if d < best_diff {
+            best_diff = d;
+            best = label;
+        }
+    }
+    best
+}
+
+fn build_enhanced_prompt(req: &RenderRequest) -> String {
+    let subject = req.prompt_text.trim();
+    if req.raw_prompt {
+        return subject.to_string();
+    }
+    let is_color = req.custom_colors.len() >= 3
+        || matches!(
+            req.palette.as_str(),
+            "risograph" | "brimstone" | "moonlight" | "solar" | "pastel"
+        );
+    let is_dark = matches!(req.palette.as_str(), "noir" | "obsidian" | "marathon");
+    if is_color {
+        format!(
+            "Hyper-photorealistic museum-grade fine-art photograph of {subject}. \
+             Dramatic directional chiaroscuro lighting, rich natural colors, crisp micro-textures, \
+             deep shadow contrast, shot on medium-format film, razor-sharp focus, ultra-high realism, \
+             no text, no watermarks, no borders."
+        )
+    } else if is_dark {
+        format!(
+            "Hyper-photorealistic museum-grade black-and-white studio photograph of {subject}. \
+             Extreme Caravaggio chiaroscuro lighting: intense raking key light from the front-left \
+             illuminating crisp micro-textures, sculptural contours, and surface relief, while deep \
+             shadows fall cleanly into pure pitch-black void. Shot on medium-format monochrome film, \
+             razor-sharp focus, ultra-high realism, no text, no watermarks, no borders."
+        )
+    } else {
+        format!(
+            "Hyper-photorealistic museum-grade high-contrast monochrome photograph of {subject}. \
+             Dramatic directional studio lighting with rich sculptural shadows, crisp fine surface \
+             micro-textures, strong subject-to-background separation, shot on medium-format black-and-white \
+             film, razor-sharp focus, ultra-high realism, no text, no watermarks, no borders."
+        )
+    }
+}
+
+fn curl_post_json(
+    dir: &Path,
+    url: &str,
+    auth_header: &str,
+    payload: &serde_json::Value,
+) -> Result<(u16, String), String> {
+    let body_path = dir.join(format!("prompt_req_{}.json", unique_stamp()));
+    let body_bytes = serde_json::to_vec(payload).map_err(|e| format!("JSON encode error: {e}"))?;
+    fs::write(&body_path, &body_bytes).map_err(|e| format!("Temp write error: {e}"))?;
+
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "120",
+        "-w",
+        "\n%{http_code}",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        auth_header,
+        "--data-binary",
+        &format!("@{}", body_path.to_string_lossy()),
+        url,
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+
+    let output = cmd.output();
+    let _ = fs::remove_file(&body_path);
+
+    let output = output.map_err(|e| format!("Failed launching curl for API call: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "Network request failed while contacting image API.".into()
+        } else {
+            format!("Network error: {err}")
+        });
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout).to_string();
+    let (body, code_str) = raw.rsplit_once('\n').unwrap_or((raw.as_str(), "0"));
+    let status = code_str.trim().parse::<u16>().unwrap_or(0);
+    Ok((status, body.to_string()))
+}
+
+fn extract_api_error(status: u16, body: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(msg) = v.pointer("/error/message").and_then(|m| m.as_str()) {
+            return format!("HTTP {status}: {msg}");
+        }
+    }
+    let snippet: String = body.chars().take(240).collect();
+    format!("HTTP {status}: {}", snippet.trim())
+}
+
+fn generate_prompt_image_native(
+    app: &AppHandle,
+    req: &RenderRequest,
+) -> Result<(PathBuf, String, u32, u32), String> {
+    let saved = load_keys_internal(app);
+    let gemini_key = if !saved.gemini_api_key.trim().is_empty() {
+        saved.gemini_api_key.trim().to_string()
+    } else {
+        std::env::var("GEMINI_API_KEY")
+            .or_else(|_| std::env::var("GOOGLE_API_KEY"))
+            .unwrap_or_default()
+    };
+    let openai_key = if !saved.openai_api_key.trim().is_empty() {
+        saved.openai_api_key.trim().to_string()
+    } else {
+        std::env::var("OPENAI_API_KEY").unwrap_or_default()
+    };
+
+    let provider = match req.prompt_provider.as_str() {
+        "gemini" => {
+            if gemini_key.is_empty() {
+                return Err("Gemini selected, but no Gemini API key is saved. Click Keys to add one.".into());
+            }
+            "gemini"
+        }
+        "openai" => {
+            if openai_key.is_empty() {
+                return Err("OpenAI selected, but no OpenAI API key is saved. Click Keys to add one.".into());
+            }
+            "openai"
+        }
+        _ => {
+            if !gemini_key.is_empty() {
+                "gemini"
+            } else if !openai_key.is_empty() {
+                "openai"
+            } else {
+                return Err("No API key configured. Click Keys in the top bar and save a Gemini or OpenAI API key.".into());
+            }
+        }
+    };
+
+    let dir = cache_dir(app)?;
+    let full_prompt = build_enhanced_prompt(req);
+    let aspect = pick_aspect_ratio(req.width, req.height);
+
+    let raw_image_bytes: Vec<u8> = if provider == "gemini" {
+        let models = [
+            "gemini-nano-banana-2.1",
+            "gemini-3.1-flash-image",
+            "gemini-3.1-flash-lite-image",
+            "gemini-3-pro-image",
+            "gemini-3.1-flash-image-preview",
+            "gemini-2.5-flash-image",
+        ];
+        let auth = format!("x-goog-api-key: {gemini_key}");
+        let mut last_err = String::from("Gemini image generation failed.");
+        let mut found_bytes: Option<Vec<u8>> = None;
+
+        for model in models {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            );
+            let payload = serde_json::json!({
+                "contents": [{ "parts": [{ "text": full_prompt }] }],
+                "generationConfig": {
+                    "responseModalities": ["IMAGE"],
+                    "imageConfig": { "aspectRatio": aspect }
+                }
+            });
+
+            match curl_post_json(&dir, &url, &auth, &payload) {
+                Ok((200, body)) => {
+                    let v: serde_json::Value = serde_json::from_str(&body)
+                        .map_err(|e| format!("Invalid JSON from Gemini ({model}): {e}"))?;
+                    let mut b64_opt: Option<&str> = None;
+                    if let Some(cands) = v.get("candidates").and_then(|c| c.as_array()) {
+                        'outer: for cand in cands {
+                            if let Some(parts) = cand.pointer("/content/parts").and_then(|p| p.as_array()) {
+                                for part in parts {
+                                    let inline = part.get("inlineData").or_else(|| part.get("inline_data"));
+                                    if let Some(d) = inline.and_then(|i| i.get("data")).and_then(|s| s.as_str()) {
+                                        if !d.is_empty() {
+                                            b64_opt = Some(d);
+                                            break 'outer;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(b64) = b64_opt {
+                        let decoded = base64::engine::general_purpose::STANDARD
+                            .decode(b64.as_bytes())
+                            .map_err(|e| format!("Failed decoding Gemini image bytes: {e}"))?;
+                        found_bytes = Some(decoded);
+                        break;
+                    } else {
+                        let reason = v
+                            .pointer("/candidates/0/finishReason")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("no image data returned");
+                        last_err = format!("Gemini ({model}) returned no image ({reason}).");
+                    }
+                }
+                Ok((status, body)) => {
+                    let msg = extract_api_error(status, &body);
+                    last_err = format!("Gemini ({model}) — {msg}");
+                    // Fail fast on auth/permission/billing/quota errors instead of trying every model
+                    if status == 401 || status == 403 {
+                        return Err(last_err);
+                    }
+                }
+                Err(e) => {
+                    return Err(e);
+                }
+            }
+        }
+        found_bytes.ok_or(last_err)?
+    } else {
+        let size = match aspect {
+            "3:4" | "2:3" | "9:16" => "1024x1536",
+            "4:3" | "3:2" | "16:9" => "1536x1024",
+            _ => "1024x1024",
+        };
+        let auth = format!("Authorization: Bearer {openai_key}");
+        let payload = serde_json::json!({
+            "model": "gpt-image-1",
+            "prompt": full_prompt,
+            "size": size,
+            "n": 1
+        });
+        let (status, body) = curl_post_json(
+            &dir,
+            "https://api.openai.com/v1/images/generations",
+            &auth,
+            &payload,
+        )?;
+        if status != 200 {
+            return Err(format!("OpenAI — {}", extract_api_error(status, &body)));
+        }
+        let v: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| format!("Invalid JSON from OpenAI: {e}"))?;
+        if let Some(b64) = v.pointer("/data/0/b64_json").and_then(|s| s.as_str()) {
+            base64::engine::general_purpose::STANDARD
+                .decode(b64.as_bytes())
+                .map_err(|e| format!("Failed decoding OpenAI image: {e}"))?
+        } else if let Some(img_url) = v.pointer("/data/0/url").and_then(|s| s.as_str()) {
+            let mut dl = Command::new("curl");
+            dl.args(["-fsSL", "--max-time", "120", img_url]);
+            #[cfg(windows)]
+            dl.creation_flags(0x08000000);
+            let out = dl.output().map_err(|e| format!("Failed downloading OpenAI image: {e}"))?;
+            if !out.status.success() {
+                return Err("Failed downloading generated image from OpenAI URL.".into());
+            }
+            out.stdout
+        } else {
+            return Err("OpenAI returned neither b64_json nor image URL.".into());
+        }
+    };
+
+    // Decode PNG/JPEG/WebP natively in Rust (zero Python / Pillow needed!)
+    let dyn_img = image::load_from_memory(&raw_image_bytes)
+        .map_err(|e| format!("Could not decode generated image bytes: {e}"))?;
+    let nat_w = dyn_img.width();
+    let nat_h = dyn_img.height();
+    let rgb = dyn_img.to_rgb8();
+
+    let png_path = dir.join(format!("prompt_plate_{}.png", unique_stamp()));
+    rgb.save_with_format(&png_path, image::ImageFormat::Png)
+        .map_err(|e| format!("Failed saving generated PNG plate: {e}"))?;
+    let png_bytes = fs::read(&png_path).map_err(|e| format!("Failed reading generated PNG: {e}"))?;
+    let preview_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+
+    Ok((
+        png_path,
+        format!("data:image/png;base64,{preview_b64}"),
+        nat_w,
+        nat_h,
+    ))
+}
+
 #[tauri::command]
 async fn render_dither(app: AppHandle, req: RenderRequest) -> Result<RenderResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -611,7 +920,24 @@ async fn render_dither(app: AppHandle, req: RenderRequest) -> Result<RenderRespo
         let dir = cache_dir(&app)?;
         let out_path = dir.join(format!("preview_{}.{}", unique_stamp(), ext));
 
-        invoke_engine(&app, &req, &out_path)?;
+        let mut effective_req = req.clone();
+        let mut source_image_path: Option<String> = None;
+        let mut source_data_url: Option<String> = None;
+        let mut natural_width: Option<u32> = None;
+        let mut natural_height: Option<u32> = None;
+
+        if req.mode == "prompt" {
+            let (plate_path, plate_url, nw, nh) = generate_prompt_image_native(&app, &req)?;
+            let plate_str = plate_path.to_string_lossy().to_string();
+            effective_req.mode = "image".into();
+            effective_req.image_path = plate_str.clone();
+            source_image_path = Some(plate_str);
+            source_data_url = Some(plate_url);
+            natural_width = Some(nw);
+            natural_height = Some(nh);
+        }
+
+        invoke_engine(&app, &effective_req, &out_path)?;
 
         let bytes = fs::read(&out_path).map_err(|e| format!("Failed reading rendered output: {e}"))?;
         let _ = fs::remove_file(&out_path);
@@ -630,6 +956,10 @@ async fn render_dither(app: AppHandle, req: RenderRequest) -> Result<RenderRespo
             width: req.width,
             height: req.height,
             suggested_name: format!("super_dither_{}_{}.{}", pal_slug, req.dither, ext),
+            source_image_path,
+            source_data_url,
+            natural_width,
+            natural_height,
         })
     })
     .await
@@ -664,7 +994,18 @@ async fn export_file(app: AppHandle, req: RenderRequest) -> Result<ExportRespons
             .into_path()
             .map_err(|e| format!("Invalid save path: {e}"))?;
 
-        invoke_engine(&app, &req, &dest)?;
+        let mut effective_req = req.clone();
+        if req.mode == "prompt" {
+            if !req.image_path.trim().is_empty() && Path::new(&req.image_path).is_file() {
+                effective_req.mode = "image".into();
+            } else {
+                let (plate_path, _, _, _) = generate_prompt_image_native(&app, &req)?;
+                effective_req.mode = "image".into();
+                effective_req.image_path = plate_path.to_string_lossy().to_string();
+            }
+        }
+
+        invoke_engine(&app, &effective_req, &dest)?;
 
         Ok(ExportResponse {
             cancelled: false,

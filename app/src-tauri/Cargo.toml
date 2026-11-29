@@ -1,6 +1,6 @@
 [package]
 name = "super-dither-desktop"
-version = "1.2.0"
+version = "1.2.1"
 description = "Native desktop studio for super-dither high-DPI dithering, modulation, SVG vector export, video & animated GIFs"
 authors = ["natrej"]
 edition = "2021"

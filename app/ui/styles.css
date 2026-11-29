@@ -793,13 +793,16 @@ input[type="range"]::-webkit-slider-thumb {
   top: 60px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 14px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 9px 14px;
   background: var(--bg-elevated);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-sm);
   font-size: 12px;
+  line-height: 1.45;
   color: var(--ink-primary);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  word-break: break-word;
   z-index: 50;
 }
 

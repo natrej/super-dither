@@ -27,8 +27,11 @@ import urllib.request
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 
 GEMINI_DEFAULT_MODELS = [
+    "gemini-nano-banana-2.1",
+    "gemini-3.1-flash-image",
+    "gemini-3.1-flash-lite-image",
+    "gemini-3-pro-image",
     "gemini-3.1-flash-image-preview",
-    "gemini-3-pro-image-preview",
     "gemini-2.5-flash-image",
 ]
 

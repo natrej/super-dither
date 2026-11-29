@@ -1,6 +1,6 @@
 {
   "name": "super-dither-desktop",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "super-dither — Native High-DPI Dithering, Engraving & Animated GIF Studio",
   "type": "module",
