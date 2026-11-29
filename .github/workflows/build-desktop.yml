@@ -114,6 +114,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MACOSX_DEPLOYMENT_TARGET: '11.0'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: app
           args: ${{ matrix.args }}
@@ -129,16 +131,36 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
           otool -l "${APP_PATH}/Contents/MacOS/super-dither" | grep -A3 LC_BUILD_VERSION || true
 
+      - name: Rename macOS updater archive with architecture
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCH_LABEL="${{ matrix.triple == 'aarch64-apple-darwin' && 'aarch64' || 'x64' }}"
+          BUNDLE_DIR="app/src-tauri/target/${{ matrix.triple }}/release/bundle/macos"
+          for tarf in "${BUNDLE_DIR}"/*.app.tar.gz; do
+            [ -f "$tarf" ] || continue
+            mv "$tarf" "${BUNDLE_DIR}/Super-Dither_${ARCH_LABEL}.app.tar.gz"
+            if [ -f "${tarf}.sig" ]; then
+              mv "${tarf}.sig" "${BUNDLE_DIR}/Super-Dither_${ARCH_LABEL}.app.tar.gz.sig"
+            fi
+          done
+
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
           name: super-dither-${{ matrix.triple }}
           path: |
             app/src-tauri/target/**/bundle/dmg/*.dmg
+            app/src-tauri/target/**/bundle/macos/*.app.tar.gz
+            app/src-tauri/target/**/bundle/macos/*.app.tar.gz.sig
             app/src-tauri/target/**/bundle/msi/*.msi
+            app/src-tauri/target/**/bundle/msi/*.msi.sig
             app/src-tauri/target/**/bundle/nsis/*.exe
+            app/src-tauri/target/**/bundle/nsis/*.exe.sig
             app/src-tauri/target/**/bundle/deb/*.deb
             app/src-tauri/target/**/bundle/appimage/*.AppImage
+            app/src-tauri/target/**/bundle/appimage/*.AppImage.sig
           if-no-files-found: warn
 
   publish-release:
@@ -155,15 +177,74 @@ jobs:
         with:
           path: raw-artifacts
 
-      - name: Collect release installers and SHA-256 checksums
+      - name: Collect release installers, updater manifest, and SHA-256 checksums
         shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          REPO_SLUG: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
           while IFS= read -r -d '' f; do
             base="$(basename "$f" | tr ' ' '-')"
             cp "$f" "release-assets/${base}"
-          done < <(find raw-artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' \) -print0)
+          done < <(find raw-artifacts -type f \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.msi' -o -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.sig' \) -print0)
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            RELEASE_TAG="${INPUT_TAG}"
+          else
+            RELEASE_TAG="latest"
+          fi
+
+          APP_VER="$(node -p "require('./app/package.json').version")"
+          if [[ "${RELEASE_TAG}" == v* ]]; then
+            APP_VER="${RELEASE_TAG#v}"
+          fi
+
+          # Generate Tauri v2 static updater manifest (latest.json) from signed artifacts
+          RELEASE_TAG="${RELEASE_TAG}" APP_VER="${APP_VER}" node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const dir = "release-assets";
+            const repo = process.env.REPO_SLUG;
+            const tag = process.env.RELEASE_TAG;
+            const version = process.env.APP_VER;
+            const files = fs.readdirSync(dir);
+            const platforms = {};
+
+            function addPlatform(key, matcher) {
+              const asset = files.find((f) => matcher(f) && !f.endsWith(".sig"));
+              if (!asset) return;
+              const sigFile = asset + ".sig";
+              if (!files.includes(sigFile)) return;
+              const signature = fs.readFileSync(path.join(dir, sigFile), "utf8").trim();
+              if (!signature) return;
+              platforms[key] = {
+                signature,
+                url: `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(asset)}`
+              };
+            }
+
+            addPlatform("darwin-aarch64", (f) => f.endsWith("aarch64.app.tar.gz"));
+            addPlatform("darwin-x86_64", (f) => f.endsWith("x64.app.tar.gz"));
+            addPlatform("windows-x86_64", (f) => f.endsWith("-setup.exe"));
+            addPlatform("linux-x86_64", (f) => f.endsWith(".AppImage"));
+
+            if (Object.keys(platforms).length > 0) {
+              const manifest = {
+                version,
+                notes: `Super Dither v${version}`,
+                pub_date: new Date().toISOString(),
+                platforms
+              };
+              fs.writeFileSync(path.join(dir, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
+              console.log("Generated latest.json for platforms:", Object.keys(platforms).join(", "));
+            } else {
+              console.log("No signed updater artifacts found; skipping latest.json");
+            }
+          '
 
           ls -lh release-assets/
           if [ -z "$(ls -A release-assets)" ]; then
@@ -221,7 +302,7 @@ jobs:
               "" \
               "${MACOS_NOTE}" \
               "" \
-              "> For a stable versioned release, push a \`v*\` tag (e.g. \`git tag v1.0.0 && git push origin v1.0.0\`).")
+              "> For a stable versioned release, push a \`v*\` tag (e.g. \`git tag v1.2.0 && git push origin v1.2.0\`).")
 
             if gh release view "${TAG}" >/dev/null 2>&1; then
               # Remove stale assets so filenames from previous versions don't linger

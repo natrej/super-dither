@@ -5,12 +5,16 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+
+pub struct PendingUpdate(Mutex<Option<Update>>);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,6 +186,8 @@ pub struct UpdateCheckResponse {
     pub current_version: String,
     pub latest_version: String,
     pub has_update: bool,
+    pub can_auto_install: bool,
+    pub release_notes: String,
     pub release_url: String,
 }
 
@@ -976,9 +982,40 @@ fn parse_semver_tuple(v: &str) -> (u32, u32, u32) {
 }
 
 #[tauri::command]
-async fn check_update() -> Result<UpdateCheckResponse, String> {
+async fn check_update(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+) -> Result<UpdateCheckResponse, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+
+    if let Ok(updater) = app.updater() {
+        if let Ok(Some(update)) = updater.check().await {
+            let version = update.version.clone();
+            let notes = update.body.clone().unwrap_or_default();
+            let tag = if version.starts_with('v') {
+                version
+            } else {
+                format!("v{version}")
+            };
+            if let Ok(mut slot) = pending.0.lock() {
+                *slot = Some(update);
+            }
+            return Ok(UpdateCheckResponse {
+                current_version: current,
+                latest_version: tag,
+                has_update: true,
+                can_auto_install: true,
+                release_notes: notes,
+                release_url: "https://github.com/natrej/super-dither/releases/latest".into(),
+            });
+        }
+    }
+
+    if let Ok(mut slot) = pending.0.lock() {
+        *slot = None;
+    }
+
     tauri::async_runtime::spawn_blocking(move || {
-        let current = env!("CARGO_PKG_VERSION").to_string();
         let mut cmd = Command::new("curl");
         cmd.args([
             "-fsSL",
@@ -998,6 +1035,8 @@ async fn check_update() -> Result<UpdateCheckResponse, String> {
                 current_version: current.clone(),
                 latest_version: current,
                 has_update: false,
+                can_auto_install: false,
+                release_notes: String::new(),
                 release_url: "https://github.com/natrej/super-dither/releases".into(),
             });
         };
@@ -1006,6 +1045,8 @@ async fn check_update() -> Result<UpdateCheckResponse, String> {
                 current_version: current.clone(),
                 latest_version: current,
                 has_update: false,
+                can_auto_install: false,
+                release_notes: String::new(),
                 release_url: "https://github.com/natrej/super-dither/releases".into(),
             });
         }
@@ -1023,11 +1064,46 @@ async fn check_update() -> Result<UpdateCheckResponse, String> {
             current_version: current,
             latest_version: tag,
             has_update,
+            can_auto_install: false,
+            release_notes: String::new(),
             release_url: html_url,
         })
     })
     .await
     .map_err(|e| format!("Update check failed: {e}"))?
+}
+
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+) -> Result<(), String> {
+    let update_opt = pending
+        .0
+        .lock()
+        .map_err(|_| "Updater state lock failed.".to_string())?
+        .take();
+
+    let update = match update_opt {
+        Some(u) => u,
+        None => {
+            let updater = app
+                .updater()
+                .map_err(|e| format!("Updater unavailable: {e}"))?;
+            updater
+                .check()
+                .await
+                .map_err(|e| format!("Update check failed: {e}"))?
+                .ok_or_else(|| "No update available.".to_string())?
+        }
+    };
+
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("Update installation failed: {e}"))?;
+
+    app.restart();
 }
 
 #[tauri::command]
@@ -1076,6 +1152,8 @@ fn save_settings(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(PendingUpdate(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             render_dither,
             export_file,
@@ -1092,6 +1170,7 @@ pub fn run() {
             pick_output_dir,
             run_batch,
             check_update,
+            install_update,
             open_external_url,
             get_settings,
             save_settings
