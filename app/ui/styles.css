@@ -803,6 +803,345 @@ input[type="range"]::-webkit-slider-thumb {
   z-index: 50;
 }
 
+/* GitHub Avatar Link Button */
+.avatar-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.avatar-btn:hover {
+  border-color: var(--ink-primary);
+  transform: scale(1.06);
+}
+
+.avatar-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Update Available Badge */
+.update-badge {
+  border: 1px solid rgba(222, 35, 35, 0.55);
+  background: rgba(222, 35, 35, 0.16);
+  color: var(--ink-primary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.update-badge:hover {
+  background: rgba(222, 35, 35, 0.30);
+}
+
+/* Interactive 3D Orbit Cursor */
+.specimen-frame.is-orbitable {
+  cursor: grab;
+}
+
+.specimen-frame.is-orbiting {
+  cursor: grabbing;
+}
+
+/* Compact Helpers & Sub-Drawers */
+.helper-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.crop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.space-between {
+  justify-content: space-between;
+}
+
+.inline-toggle {
+  gap: 6px;
+  justify-content: flex-start;
+  font-size: 11px;
+}
+
+.aspect-bar {
+  margin-top: 2px;
+}
+
+.btn-ghost-sm {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.btn-ghost-sm:hover {
+  color: var(--ink-primary);
+  border-color: var(--hairline);
+}
+
+.sub-drawer {
+  border-top: 1px solid var(--hairline);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+
+.drawer-summary {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.drawer-summary::-webkit-details-marker {
+  display: none;
+}
+
+.drawer-summary::after {
+  content: '+';
+  font-family: var(--font-mono);
+  color: var(--ink-muted);
+}
+
+.sub-drawer[open] .drawer-summary::after {
+  content: '−';
+}
+
+.drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.swatch-editor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.swatch-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-input);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+
+.swatch-item input[type="color"] {
+  width: 24px;
+  height: 22px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.swatch-remove {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.swatch-remove:hover {
+  color: var(--ink-primary);
+}
+
+.extract-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.select-compact {
+  background: var(--bg-input);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  color: var(--ink-primary);
+  font-size: 11px;
+  padding: 3px 5px;
+}
+
+.save-inline {
+  display: flex;
+  gap: 6px;
+}
+
+.text-compact {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  color: var(--ink-primary);
+  font-size: 11px;
+  user-select: text;
+}
+
+/* Custom Saved Palette Delete Chip */
+.palette-card {
+  position: relative;
+}
+
+.palette-del {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  border: none;
+  background: rgba(14, 14, 16, 0.8);
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1;
+  padding: 1px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.palette-card:hover .palette-del {
+  opacity: 1;
+}
+
+.palette-del:hover {
+  color: var(--ink-primary);
+}
+
+/* Collapsible Tone Lab */
+.tone-details {
+  width: 100%;
+}
+
+.drawer-header {
+  cursor: pointer;
+  list-style: none;
+}
+
+.drawer-header::-webkit-details-marker {
+  display: none;
+}
+
+.tone-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+/* Batch Queue */
+.batch-list {
+  max-height: 120px;
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.batch-empty {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.batch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--ink-secondary);
+}
+
+.batch-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Recipes Modal List */
+.recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.recipe-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+
+.recipe-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recipe-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.recipe-meta {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--ink-muted);
+}
+
 [hidden] {
   display: none !important;
 }

@@ -34,8 +34,8 @@ Run `./super-dither --help` for all flags.
 
 ## Algorithms & Palettes
 
-- **Dither modes:** `modulation`, `atkinson`, `jjn`, `floyd`, `stucki`, `bayer8`
-- **Palettes:** `marathon`, `solar`, `moonlight`, `pastel`, `brimstone`, `risograph`, `ink`, `etching`, `obsidian`, `noir`, `cobalt`, `sanguine`
+- **Dither modes:** `modulation`, `bluenoise`, `atkinson`, `jjn`, `floyd`, `stucki`, `bayer8`, `halftone`, `crosshatch`
+- **Palettes:** `marathon`, `solar`, `moonlight`, `pastel`, `brimstone`, `risograph`, `ink`, `etching`, `obsidian`, `noir`, `cobalt`, `sanguine` (+ custom & auto-extracted palettes)
 
 ## Build Desktop App From Source
 

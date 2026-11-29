@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SUPER-DITHER — High-DPI Engraving &amp; Modulation Studio</title>
-  <meta name="description" content="Native desktop studio for museum-grade 300 DPI dithering, Rutt-Etra topographic modulation, 3D OBJ engraving, and looping GIFs." />
+  <title>SUPER-DITHER — High-DPI Engraving, Vector &amp; Modulation Studio</title>
+  <meta name="description" content="Native desktop studio for 300 DPI dithering, Rutt-Etra topographic modulation, Blue Noise, Halftone, Crosshatch, 3D OBJ turntables, vector SVG, and video GIFs." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -14,22 +14,31 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
         <h1 class="brand-title">SUPER-DITHER</h1>
-        <span class="brand-version">STUDIO 1.0</span>
+        <span class="brand-version">1.1</span>
+        <button id="btn-update" class="update-badge" hidden title="New release available on GitHub">Update</button>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Input source">
         <button id="tab-image" class="mode-tab is-active" role="tab" aria-selected="true" data-mode="image">Image</button>
+        <button id="tab-video" class="mode-tab" role="tab" aria-selected="false" data-mode="video">Video</button>
         <button id="tab-prompt" class="mode-tab" role="tab" aria-selected="false" data-mode="prompt">Prompt</button>
         <button id="tab-obj" class="mode-tab" role="tab" aria-selected="false" data-mode="obj">3D OBJ</button>
+        <button id="tab-batch" class="mode-tab" role="tab" aria-selected="false" data-mode="batch">Batch</button>
       </nav>
 
       <div class="topbar-actions">
         <div class="format-switch" role="group" aria-label="Output format">
           <button id="fmt-png" class="format-btn is-active" data-format="png">PNG</button>
           <button id="fmt-gif" class="format-btn" data-format="gif">GIF</button>
+          <button id="fmt-svg" class="format-btn" data-format="svg">SVG</button>
         </div>
-        <button id="btn-settings" class="btn-ghost" title="API Keys &amp; Engine Settings">Keys</button>
+        <button id="btn-copy" class="btn-ghost" title="Copy rendered PNG to clipboard (⌘C / Ctrl+C)">Copy</button>
+        <button id="btn-recipes" class="btn-ghost" title="Saved Style Recipes">Recipes</button>
+        <button id="btn-settings" class="btn-ghost" title="API Keys">Keys</button>
         <button id="btn-export" class="btn-primary">Export PNG</button>
+        <button id="btn-github" class="avatar-btn" type="button" title="github.com/natrej" aria-label="Open natrej on GitHub">
+          <img src="avatar.png" alt="natrej" width="24" height="24" />
+        </button>
       </div>
     </header>
 
@@ -39,13 +48,13 @@
       <section class="stage-pane" id="drop-zone" aria-label="Preview canvas">
         <div class="stage-surface" id="stage-surface">
           <div class="drop-hint" id="drop-hint">
-            <span class="drop-hint-title">Drop PNG, JPG, WebP, or 3D .OBJ</span>
+            <span class="drop-hint-title">Drop Images, Video/GIF, or 3D .OBJ</span>
           </div>
 
           <div class="specimen-frame" id="specimen-frame" hidden>
-            <img id="preview-img" class="specimen-img" alt="Dithered preview output" />
+            <img id="preview-img" class="specimen-img" alt="Dithered preview output" draggable="false" />
             <div class="compare-layer" id="compare-layer" hidden>
-              <img id="source-img" class="specimen-img" alt="Original source image" />
+              <img id="source-img" class="specimen-img" alt="Original source image" draggable="false" />
             </div>
             <div class="compare-handle" id="compare-handle" hidden>
               <div class="compare-knob" aria-hidden="true"></div>
@@ -58,8 +67,8 @@
           </div>
 
           <div class="stage-empty" id="stage-empty">
-            <p class="empty-heading">Drop an image or 3D .OBJ to begin</p>
-            <p class="empty-sub">Supports PNG, JPG, WebP, and Wavefront <code>.obj</code> meshes — or generate from text in Prompt mode.</p>
+            <p class="empty-heading">Drop images, video, or 3D .OBJ to begin</p>
+            <p class="empty-sub">Supports PNG, JPG, WebP, GIF, MP4/MOV/WebM, Wavefront <code>.obj</code>, multi-file batch drops, or clipboard paste (<code>⌘V</code> / <code>Ctrl+V</code>).</p>
             <div class="empty-actions">
               <button id="btn-empty-open" class="btn-primary" type="button">Open Image…</button>
               <button id="btn-empty-prompt" class="btn-subtle" type="button">Use Prompt</button>
@@ -92,8 +101,34 @@
             <div class="file-row">
               <span class="file-name" id="image-file-name">No image selected</span>
               <button id="btn-browse-image" class="btn-subtle">Open…</button>
-              <input id="file-input-image" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <input id="file-input-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
             </div>
+            <div class="crop-grid" id="crop-controls">
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="crop-x">Crop Pan X</label>
+                  <span class="mono-val" id="crop-x-val">0%</span>
+                </div>
+                <input id="crop-x" type="range" min="-1" max="1" step="0.05" value="0" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="crop-y">Crop Pan Y</label>
+                  <span class="mono-val" id="crop-y-val">0%</span>
+                </div>
+                <input id="crop-y" type="range" min="-1" max="1" step="0.05" value="0" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Video / Animated GIF Source Controls -->
+          <div class="source-group" data-for="video" hidden>
+            <div class="file-row">
+              <span class="file-name" id="video-file-name">No video or GIF selected</span>
+              <button id="btn-browse-video" class="btn-subtle">Open…</button>
+              <input id="file-input-video" type="file" accept="video/mp4,video/quicktime,video/webm,image/gif" hidden />
+            </div>
+            <p class="helper-note" id="video-meta-note">Animated GIFs decode natively. MP4/MOV/WebM clips use <code>ffmpeg</code>. Uses temporally stable dithering across frames.</p>
           </div>
 
           <!-- Prompt Source Controls -->
@@ -121,6 +156,7 @@
               <button id="btn-browse-obj" class="btn-subtle">Open .obj…</button>
               <input id="file-input-obj" type="file" accept=".obj" hidden />
             </div>
+            <p class="helper-note">Drag directly on the canvas to orbit. Switch format to <strong>GIF</strong> for a seamless 360° turntable.</p>
             <div class="slider-field">
               <div class="slider-top">
                 <label for="obj-yaw">Yaw</label>
@@ -136,6 +172,27 @@
               <input id="obj-pitch" type="range" min="-60" max="60" step="5" value="0" />
             </div>
           </div>
+
+          <!-- Batch Folder Queue Controls -->
+          <div class="source-group" data-for="batch" hidden>
+            <div class="inline-actions">
+              <button id="btn-batch-add" class="btn-subtle" type="button">Add Images…</button>
+              <button id="btn-batch-clear" class="btn-ghost-sm" type="button">Clear</button>
+              <input id="file-input-batch" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            </div>
+            <div class="batch-list" id="batch-list">
+              <span class="batch-empty">Drop multiple images or click Add Images…</span>
+            </div>
+            <div class="file-row">
+              <span class="file-name" id="batch-dir-name">No output folder selected</span>
+              <button id="btn-batch-dir" class="btn-subtle" type="button">Folder…</button>
+            </div>
+            <label class="toggle-row">
+              <span>Match each image’s aspect ratio</span>
+              <input id="batch-match-aspect" type="checkbox" checked />
+            </label>
+            <button id="btn-run-batch" class="btn-primary full-width" type="button">Run Batch Export</button>
+          </div>
         </section>
 
         <!-- 2. Palette Section -->
@@ -145,6 +202,32 @@
             <span class="panel-meta" id="palette-meta">Marathon</span>
           </div>
           <div class="palette-grid" id="palette-grid" role="radiogroup" aria-label="Color palettes"></div>
+
+          <!-- Custom Palette Studio & Auto-Extract -->
+          <details class="sub-drawer" id="custom-palette-drawer">
+            <summary class="drawer-summary">Custom Palette &amp; Extract</summary>
+            <div class="drawer-body">
+              <div class="swatch-editor" id="custom-swatch-list"></div>
+              <div class="inline-actions">
+                <button id="btn-add-color" class="chip-btn" type="button">+ Ink</button>
+                <button id="btn-use-custom" class="chip-btn" type="button">Apply</button>
+                <div class="extract-group">
+                  <select id="extract-count" class="select-compact" aria-label="Color count">
+                    <option value="2">2</option>
+                    <option value="4">4</option>
+                    <option value="6" selected>6</option>
+                    <option value="8">8</option>
+                    <option value="12">12</option>
+                  </select>
+                  <button id="btn-extract-palette" class="chip-btn" type="button" title="Extract dominant colors from loaded image">Extract</button>
+                </div>
+              </div>
+              <div class="save-inline">
+                <input id="custom-palette-name" class="text-compact" type="text" placeholder="Palette name…" />
+                <button id="btn-save-palette" class="btn-subtle" type="button">Save</button>
+              </div>
+            </div>
+          </details>
         </section>
 
         <!-- 3. Dither Algorithm Section -->
@@ -158,11 +241,14 @@
             <label class="field-label" for="dither-select">Algorithm</label>
             <select id="dither-select" class="select-input">
               <option value="modulation">Modulation (Rutt-Etra)</option>
+              <option value="bluenoise">Blue Noise (Organic)</option>
               <option value="atkinson">Atkinson Stipple</option>
               <option value="jjn">Jarvis-Judice-Ninke</option>
               <option value="floyd">Floyd-Steinberg</option>
               <option value="stucki">Stucki</option>
               <option value="bayer8">Bayer 8×8 Ordered</option>
+              <option value="halftone">Angled Halftone Screen</option>
+              <option value="crosshatch">Crosshatch Engraving</option>
             </select>
           </div>
 
@@ -172,14 +258,6 @@
               <span class="mono-val" id="dot-scale-val">2 px</span>
             </div>
             <input id="dot-scale" type="range" min="1" max="6" step="1" value="2" />
-          </div>
-
-          <div class="slider-field">
-            <div class="slider-top">
-              <label for="gamma-slider">Tonal Gamma</label>
-              <span class="mono-val" id="gamma-val">1.00</span>
-            </div>
-            <input id="gamma-slider" type="range" min="0.60" max="1.80" step="0.05" value="1.00" />
           </div>
 
           <label class="toggle-row">
@@ -196,7 +274,68 @@
           </label>
         </section>
 
-        <!-- 4. Output & Print Spec Section -->
+        <!-- 4. Pre-Dither Tone Lab -->
+        <section class="panel">
+          <details class="tone-details" id="tone-drawer">
+            <summary class="panel-header drawer-header">
+              <span class="panel-label">Tone Lab</span>
+              <span class="panel-meta mono-val" id="tone-meta">Neutral</span>
+            </summary>
+            <div class="tone-body">
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="gamma-slider">Gamma</label>
+                  <span class="mono-val" id="gamma-val">1.00</span>
+                </div>
+                <input id="gamma-slider" type="range" min="0.50" max="2.00" step="0.05" value="1.00" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="tone-exposure">Exposure</label>
+                  <span class="mono-val" id="tone-exposure-val">0.00 EV</span>
+                </div>
+                <input id="tone-exposure" type="range" min="-2.0" max="2.0" step="0.05" value="0" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="tone-contrast">Contrast</label>
+                  <span class="mono-val" id="tone-contrast-val">1.00</span>
+                </div>
+                <input id="tone-contrast" type="range" min="0.30" max="2.20" step="0.05" value="1.00" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="tone-shadows">Shadows</label>
+                  <span class="mono-val" id="tone-shadows-val">0.00</span>
+                </div>
+                <input id="tone-shadows" type="range" min="-1.0" max="1.0" step="0.05" value="0" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="tone-highlights">Highlights</label>
+                  <span class="mono-val" id="tone-highlights-val">0.00</span>
+                </div>
+                <input id="tone-highlights" type="range" min="-1.0" max="1.0" step="0.05" value="0" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-top">
+                  <label for="tone-sharpen">Sharpen (USM)</label>
+                  <span class="mono-val" id="tone-sharpen-val">0.00</span>
+                </div>
+                <input id="tone-sharpen" type="range" min="0.0" max="2.0" step="0.05" value="0" />
+              </div>
+              <div class="inline-actions space-between">
+                <label class="toggle-row inline-toggle">
+                  <input id="tone-invert" type="checkbox" />
+                  <span>Invert tones</span>
+                </label>
+                <button id="btn-tone-reset" class="chip-btn" type="button">Reset</button>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- 5. Output & Print Spec Section -->
         <section class="panel">
           <div class="panel-header">
             <span class="panel-label">Output Specification</span>
@@ -204,10 +343,19 @@
           </div>
 
           <div class="preset-row" id="size-presets">
+            <button class="chip-btn" data-preset="match" title="Match loaded image aspect ratio">Match</button>
             <button class="chip-btn is-active" data-preset="print300">300 DPI</button>
             <button class="chip-btn" data-preset="print150">150 DPI</button>
             <button class="chip-btn" data-preset="retro72">72 DPI</button>
             <button class="chip-btn" data-preset="square">Square</button>
+          </div>
+
+          <div class="inline-actions space-between aspect-bar">
+            <label class="toggle-row inline-toggle">
+              <input id="opt-aspect-lock" type="checkbox" checked />
+              <span>Lock aspect ratio</span>
+            </label>
+            <button id="btn-flip-orient" class="chip-btn" type="button" title="Swap width and height">⇄ Flip</button>
           </div>
 
           <div class="num-grid">
@@ -239,6 +387,30 @@
       </aside>
     </main>
   </div>
+
+  <!-- Style Recipes Modal -->
+  <dialog id="recipes-dialog" class="modal">
+    <div class="modal-body">
+      <div class="modal-head">
+        <h2>Style Recipes</h2>
+        <button type="button" id="btn-close-recipes" class="btn-icon" aria-label="Close">×</button>
+      </div>
+      <p class="modal-copy">Save your own algorithm, palette, dot scale, and Tone Lab recipes locally or share them as JSON.</p>
+      <div class="save-inline">
+        <input id="recipe-name-input" class="text-compact" type="text" placeholder="Recipe name (e.g. Newsprint 300)…" />
+        <button id="btn-save-recipe" class="btn-primary" type="button">Save Current</button>
+      </div>
+      <div class="recipe-list" id="recipe-list"></div>
+      <div class="modal-actions space-between">
+        <div class="inline-actions">
+          <button type="button" id="btn-import-recipe" class="btn-subtle">Import JSON…</button>
+          <button type="button" id="btn-export-recipe" class="btn-subtle">Export Current JSON</button>
+          <input id="file-input-recipe" type="file" accept=".json,application/json" hidden />
+        </div>
+        <button type="button" id="btn-done-recipes" class="btn-subtle">Done</button>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Settings Modal for --prompt API Keys -->
   <dialog id="settings-dialog" class="modal">

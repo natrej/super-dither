@@ -1,6 +1,8 @@
 use base64::Engine;
+use image::AnimationDecoder;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +20,8 @@ pub struct RenderRequest {
     #[serde(default)]
     pub image_path: String,
     #[serde(default)]
+    pub video_frames_dir: String,
+    #[serde(default)]
     pub obj_path: String,
     #[serde(default)]
     pub obj_yaw: f64,
@@ -31,12 +35,30 @@ pub struct RenderRequest {
     pub raw_prompt: bool,
     #[serde(default = "default_palette")]
     pub palette: String,
+    #[serde(default)]
+    pub custom_colors: Vec<String>,
     #[serde(default = "default_dither")]
     pub dither: String,
     #[serde(default = "default_dot")]
     pub dot_scale: i32,
     #[serde(default = "default_one")]
     pub gamma: f64,
+    #[serde(default)]
+    pub exposure: f64,
+    #[serde(default = "default_one")]
+    pub contrast: f64,
+    #[serde(default)]
+    pub shadows: f64,
+    #[serde(default)]
+    pub highlights: f64,
+    #[serde(default)]
+    pub sharpen: f64,
+    #[serde(default)]
+    pub invert: bool,
+    #[serde(default)]
+    pub crop_x: f64,
+    #[serde(default)]
+    pub crop_y: f64,
     #[serde(default)]
     pub border: bool,
     #[serde(default = "default_true")]
@@ -91,6 +113,58 @@ pub struct StagedFileResponse {
     pub path: String,
     pub filename: String,
     pub preview_url: String,
+    pub natural_width: u32,
+    pub natural_height: u32,
+    pub is_video: bool,
+    pub frames_dir: String,
+    pub frame_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchFileItem {
+    pub path: String,
+    pub filename: String,
+    pub natural_width: u32,
+    pub natural_height: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchPickResponse {
+    pub cancelled: bool,
+    pub files: Vec<BatchFileItem>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirPickResponse {
+    pub cancelled: bool,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchRunResponse {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub output_dir: String,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomPalette {
+    pub name: String,
+    pub colors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleRecipe {
+    pub name: String,
+    pub settings: serde_json::Value,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -102,6 +176,15 @@ pub struct ApiKeys {
     pub openai_api_key: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResponse {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+}
+
 fn unique_stamp() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -109,17 +192,17 @@ fn unique_stamp() -> u128 {
         .unwrap_or(0)
 }
 
-fn keys_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+fn config_file_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()
         .map_err(|e| format!("Could not resolve config dir: {e}"))?;
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create config dir: {e}"))?;
-    Ok(dir.join("keys.json"))
+    Ok(dir.join(name))
 }
 
 fn load_keys_internal(app: &AppHandle) -> ApiKeys {
-    let Ok(path) = keys_file_path(app) else {
+    let Ok(path) = config_file_path(app, "keys.json") else {
         return ApiKeys::default();
     };
     fs::read_to_string(path)
@@ -182,6 +265,24 @@ fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Result<Vec<String>, S
             args.push("--image".into());
             args.push(req.image_path.clone());
         }
+        "video" => {
+            if req.video_frames_dir.trim().is_empty() {
+                return Err("Please load a video or animated GIF first.".into());
+            }
+            if req.format == "gif" {
+                args.push("--frames-dir".into());
+                args.push(req.video_frames_dir.clone());
+            } else {
+                // Single-frame still / SVG from first extracted video frame
+                let img = if !req.image_path.trim().is_empty() {
+                    req.image_path.clone()
+                } else {
+                    return Err("No preview frame found for video.".into());
+                };
+                args.push("--image".into());
+                args.push(img);
+            }
+        }
         "obj" => {
             if req.obj_path.trim().is_empty() {
                 return Err("Please select a .obj 3D mesh first.".into());
@@ -220,10 +321,49 @@ fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Result<Vec<String>, S
     args.push(req.dot_scale.max(1).to_string());
     args.push("--dither".into());
     args.push(req.dither.clone());
-    args.push("--palette".into());
-    args.push(req.palette.clone());
+
+    if req.custom_colors.len() >= 2 {
+        args.push("--colors".into());
+        args.push(req.custom_colors.join(","));
+    } else {
+        args.push("--palette".into());
+        args.push(req.palette.clone());
+    }
+
     args.push("--gamma".into());
     args.push(format!("{:.3}", req.gamma));
+    if req.exposure.abs() > 1e-4 {
+        args.push("--exposure".into());
+        args.push(format!("{:.3}", req.exposure));
+    }
+    if (req.contrast - 1.0).abs() > 1e-4 {
+        args.push("--contrast".into());
+        args.push(format!("{:.3}", req.contrast));
+    }
+    if req.shadows.abs() > 1e-4 {
+        args.push("--shadows".into());
+        args.push(format!("{:.3}", req.shadows));
+    }
+    if req.highlights.abs() > 1e-4 {
+        args.push("--highlights".into());
+        args.push(format!("{:.3}", req.highlights));
+    }
+    if req.sharpen > 1e-4 {
+        args.push("--sharpen".into());
+        args.push(format!("{:.3}", req.sharpen));
+    }
+    if req.invert {
+        args.push("--invert".into());
+    }
+    if req.crop_x.abs() > 1e-4 {
+        args.push("--crop-x".into());
+        args.push(format!("{:.3}", req.crop_x));
+    }
+    if req.crop_y.abs() > 1e-4 {
+        args.push("--crop-y".into());
+        args.push(format!("{:.3}", req.crop_y));
+    }
+
     args.push(if req.border { "--border".into() } else { "--no-border".into() });
     if !req.glitch_accents {
         args.push("--no-glitch".into());
@@ -231,13 +371,17 @@ fn build_cli_args(req: &RenderRequest, out_path: &Path) -> Result<Vec<String>, S
     if !req.serpentine {
         args.push("--no-serpentine".into());
     }
-    if req.format == "gif" {
+
+    if req.format == "svg" {
+        args.push("--svg".into());
+    } else if req.format == "gif" {
         args.push("--gif".into());
         args.push("--frames".into());
         args.push(req.gif_frames.clamp(2, 60).to_string());
         args.push("--fps".into());
         args.push(req.gif_fps.clamp(1, 50).to_string());
     }
+
     args.push("-o".into());
     args.push(out_path.to_string_lossy().to_string());
     Ok(args)
@@ -269,7 +413,7 @@ fn invoke_engine(app: &AppHandle, req: &RenderRequest, out_path: &Path) -> Resul
         cmd.env("OPENAI_API_KEY", &keys.openai_api_key);
     }
     #[cfg(windows)]
-    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    cmd.creation_flags(0x08000000);
 
     let output = cmd
         .output()
@@ -293,7 +437,11 @@ fn invoke_engine(app: &AppHandle, req: &RenderRequest, out_path: &Path) -> Resul
     Ok(())
 }
 
-fn normalize_image_to_png(app: &AppHandle, raw_bytes: &[u8], filename: &str) -> Result<(PathBuf, String), String> {
+fn stage_media_bytes(
+    app: &AppHandle,
+    raw_bytes: &[u8],
+    filename: &str,
+) -> Result<StagedFileResponse, String> {
     let dir = cache_dir(app)?;
     let safe: String = filename
         .chars()
@@ -301,15 +449,131 @@ fn normalize_image_to_png(app: &AppHandle, raw_bytes: &[u8], filename: &str) -> 
         .collect();
     let lower = safe.to_lowercase();
 
+    // 1. Wavefront 3D .OBJ
     if lower.ends_with(".obj") {
         let dest = dir.join(format!("mesh_{}_{}", unique_stamp(), safe));
         fs::write(&dest, raw_bytes).map_err(|e| format!("Failed saving uploaded .obj: {e}"))?;
-        return Ok((dest, String::new()));
+        return Ok(StagedFileResponse {
+            cancelled: false,
+            path: dest.to_string_lossy().to_string(),
+            filename: filename.into(),
+            preview_url: String::new(),
+            natural_width: 0,
+            natural_height: 0,
+            is_video: false,
+            frames_dir: String::new(),
+            frame_count: 0,
+        });
     }
 
-    // Decode PNG/JPEG/WebP natively in Rust and save normalized 8-bit RGB PNG for super-dither
+    // 2. Video clips (.mp4 / .mov / .webm / .mkv) via ffmpeg frame extraction
+    if lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".webm") || lower.ends_with(".mkv") {
+        let vid_path = dir.join(format!("vid_{}_{}", unique_stamp(), safe));
+        let frames_dir = dir.join(format!("frames_{}", unique_stamp()));
+        fs::write(&vid_path, raw_bytes).map_err(|e| format!("Failed saving video: {e}"))?;
+        fs::create_dir_all(&frames_dir).map_err(|e| format!("Failed creating frames dir: {e}"))?;
+
+        let pattern = frames_dir.join("frame_%04d.png");
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args([
+            "-y",
+            "-i",
+            &vid_path.to_string_lossy(),
+            "-vf",
+            "fps=12,scale='min(960,iw)':-2",
+            "-frames:v",
+            "48",
+            &pattern.to_string_lossy(),
+        ]);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+
+        let output = cmd.output().map_err(|_| {
+            "Video decoding requires `ffmpeg` on your PATH (or drop an animated .gif, which decodes natively without ffmpeg).".to_string()
+        })?;
+        let _ = fs::remove_file(&vid_path);
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("ffmpeg failed to decode video: {}", err.lines().last().unwrap_or("unknown error")));
+        }
+
+        let mut extracted: Vec<PathBuf> = fs::read_dir(&frames_dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
+            .collect();
+        extracted.sort();
+        if extracted.is_empty() {
+            return Err("No frames could be extracted from video.".into());
+        }
+
+        let first_bytes = fs::read(&extracted[0]).map_err(|e| e.to_string())?;
+        let first_img = image::load_from_memory(&first_bytes).map_err(|e| e.to_string())?;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&first_bytes);
+
+        return Ok(StagedFileResponse {
+            cancelled: false,
+            path: extracted[0].to_string_lossy().to_string(),
+            filename: filename.into(),
+            preview_url: format!("data:image/png;base64,{b64}"),
+            natural_width: first_img.width(),
+            natural_height: first_img.height(),
+            is_video: true,
+            frames_dir: frames_dir.to_string_lossy().to_string(),
+            frame_count: extracted.len(),
+        });
+    }
+
+    // 3. Animated GIF (native Rust frame decoding — zero external tools!)
+    if lower.ends_with(".gif") {
+        if let Ok(decoder) = image::codecs::gif::GifDecoder::new(Cursor::new(raw_bytes)) {
+            if let Ok(frames) = decoder.into_frames().collect_frames() {
+                if frames.len() > 1 {
+                    let frames_dir = dir.join(format!("gif_frames_{}", unique_stamp()));
+                    fs::create_dir_all(&frames_dir).map_err(|e| e.to_string())?;
+                    let limit = frames.len().min(48);
+                    let mut first_path = PathBuf::new();
+                    let mut nat_w = 0u32;
+                    let mut nat_h = 0u32;
+
+                    for i in 0..limit {
+                        let idx = (i * (frames.len() - 1)) / limit.saturating_sub(1).max(1);
+                        let dyn_img = image::DynamicImage::ImageRgba8(frames[idx].buffer().clone());
+                        let rgb = dyn_img.to_rgb8();
+                        if i == 0 {
+                            nat_w = rgb.width();
+                            nat_h = rgb.height();
+                        }
+                        let p = frames_dir.join(format!("frame_{:04}.png", i + 1));
+                        rgb.save_with_format(&p, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+                        if i == 0 {
+                            first_path = p;
+                        }
+                    }
+
+                    let first_bytes = fs::read(&first_path).map_err(|e| e.to_string())?;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&first_bytes);
+                    return Ok(StagedFileResponse {
+                        cancelled: false,
+                        path: first_path.to_string_lossy().to_string(),
+                        filename: filename.into(),
+                        preview_url: format!("data:image/png;base64,{b64}"),
+                        natural_width: nat_w,
+                        natural_height: nat_h,
+                        is_video: true,
+                        frames_dir: frames_dir.to_string_lossy().to_string(),
+                        frame_count: limit,
+                    });
+                }
+            }
+        }
+    }
+
+    // 4. Static Image (PNG / JPEG / WebP / single-frame GIF)
     let img = image::load_from_memory(raw_bytes)
         .map_err(|e| format!("Unsupported or unreadable image '{filename}': {e}"))?;
+    let nat_w = img.width();
+    let nat_h = img.height();
     let rgb = img.to_rgb8();
     let dest = dir.join(format!("img_{}_{}.png", unique_stamp(), safe));
     rgb.save_with_format(&dest, image::ImageFormat::Png)
@@ -317,13 +581,27 @@ fn normalize_image_to_png(app: &AppHandle, raw_bytes: &[u8], filename: &str) -> 
 
     let png_bytes = fs::read(&dest).map_err(|e| format!("Failed reading normalized PNG: {e}"))?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-    Ok((dest, format!("data:image/png;base64,{b64}")))
+    Ok(StagedFileResponse {
+        cancelled: false,
+        path: dest.to_string_lossy().to_string(),
+        filename: filename.into(),
+        preview_url: format!("data:image/png;base64,{b64}"),
+        natural_width: nat_w,
+        natural_height: nat_h,
+        is_video: false,
+        frames_dir: String::new(),
+        frame_count: 1,
+    })
 }
 
 #[tauri::command]
 async fn render_dither(app: AppHandle, req: RenderRequest) -> Result<RenderResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let ext = if req.format == "gif" { "gif" } else { "png" };
+        let ext = match req.format.as_str() {
+            "gif" => "gif",
+            "svg" => "svg",
+            _ => "png",
+        };
         let dir = cache_dir(&app)?;
         let out_path = dir.join(format!("preview_{}.{}", unique_stamp(), ext));
 
@@ -332,15 +610,20 @@ async fn render_dither(app: AppHandle, req: RenderRequest) -> Result<RenderRespo
         let bytes = fs::read(&out_path).map_err(|e| format!("Failed reading rendered output: {e}"))?;
         let _ = fs::remove_file(&out_path);
 
-        let mime = if ext == "gif" { "image/gif" } else { "image/png" };
+        let mime = match ext {
+            "gif" => "image/gif",
+            "svg" => "image/svg+xml",
+            _ => "image/png",
+        };
         let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let pal_slug = if req.custom_colors.len() >= 2 { "custom" } else { req.palette.as_str() };
 
         Ok(RenderResponse {
             data_url: format!("data:{mime};base64,{b64}"),
             byte_size: bytes.len(),
             width: req.width,
             height: req.height,
-            suggested_name: format!("super_dither_{}_{}.{}", req.palette, req.dither, ext),
+            suggested_name: format!("super_dither_{}_{}.{}", pal_slug, req.dither, ext),
         })
     })
     .await
@@ -350,9 +633,13 @@ async fn render_dither(app: AppHandle, req: RenderRequest) -> Result<RenderRespo
 #[tauri::command]
 async fn export_file(app: AppHandle, req: RenderRequest) -> Result<ExportResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let ext = if req.format == "gif" { "gif" } else { "png" };
-        let default_name = format!("super_dither_{}_{}.{}", req.palette, req.dither, ext);
-        let filter_label = if ext == "gif" { "Animated GIF" } else { "PNG Image" };
+        let (ext, filter_label) = match req.format.as_str() {
+            "gif" => ("gif", "Animated GIF"),
+            "svg" => ("svg", "Vector SVG"),
+            _ => ("png", "PNG Image"),
+        };
+        let pal_slug = if req.custom_colors.len() >= 2 { "custom" } else { req.palette.as_str() };
+        let default_name = format!("super_dither_{}_{}.{}", pal_slug, req.dither, ext);
 
         let Some(file_path) = app
             .dialog()
@@ -386,10 +673,10 @@ async fn export_file(app: AppHandle, req: RenderRequest) -> Result<ExportRespons
 async fn pick_input_file(app: AppHandle, kind: String) -> Result<StagedFileResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dialog = app.dialog().file();
-        let dialog = if kind == "obj" {
-            dialog.add_filter("Wavefront 3D OBJ", &["obj"])
-        } else {
-            dialog.add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+        let dialog = match kind.as_str() {
+            "obj" => dialog.add_filter("Wavefront 3D OBJ", &["obj"]),
+            "video" => dialog.add_filter("Video / Animated GIF", &["mp4", "mov", "webm", "mkv", "gif"]),
+            _ => dialog.add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif"]),
         };
 
         let Some(picked) = dialog.blocking_pick_file() else {
@@ -398,6 +685,11 @@ async fn pick_input_file(app: AppHandle, kind: String) -> Result<StagedFileRespo
                 path: String::new(),
                 filename: String::new(),
                 preview_url: String::new(),
+                natural_width: 0,
+                natural_height: 0,
+                is_video: false,
+                frames_dir: String::new(),
+                frame_count: 0,
             });
         };
 
@@ -409,14 +701,7 @@ async fn pick_input_file(app: AppHandle, kind: String) -> Result<StagedFileRespo
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "input.png".into());
         let raw_bytes = fs::read(&src_path).map_err(|e| format!("Failed reading file: {e}"))?;
-        let (staged, preview_url) = normalize_image_to_png(&app, &raw_bytes, &filename)?;
-
-        Ok(StagedFileResponse {
-            cancelled: false,
-            path: staged.to_string_lossy().to_string(),
-            filename,
-            preview_url,
-        })
+        stage_media_bytes(&app, &raw_bytes, &filename)
     })
     .await
     .map_err(|e| format!("File picker task failed: {e}"))?
@@ -432,16 +717,339 @@ async fn stage_upload(
         let raw = base64::engine::general_purpose::STANDARD
             .decode(data_base64.as_bytes())
             .map_err(|e| format!("Invalid base64 upload: {e}"))?;
-        let (staged, preview_url) = normalize_image_to_png(&app, &raw, &filename)?;
-        Ok(StagedFileResponse {
-            cancelled: false,
-            path: staged.to_string_lossy().to_string(),
-            filename,
-            preview_url,
-        })
+        stage_media_bytes(&app, &raw, &filename)
     })
     .await
     .map_err(|e| format!("Upload staging failed: {e}"))?
+}
+
+#[tauri::command]
+async fn extract_palette(image_path: String, count: i32) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if image_path.trim().is_empty() {
+            return Err("Load an image first to extract its palette.".into());
+        }
+        let bin = resolve_engine_binary()?;
+        let mut cmd = Command::new(&bin);
+        cmd.args([
+            "--image",
+            &image_path,
+            "--extract-palette",
+            &count.clamp(2, 16).to_string(),
+        ]);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Failed running palette extraction: {e}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        serde_json::from_str::<Vec<String>>(stdout.trim())
+            .map_err(|e| format!("Failed parsing extracted palette: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Extract task failed: {e}"))?
+}
+
+#[tauri::command]
+fn list_palettes(app: AppHandle) -> Vec<CustomPalette> {
+    let Ok(path) = config_file_path(&app, "palettes.json") else {
+        return Vec::new();
+    };
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_custom_palette(app: AppHandle, name: String, colors: Vec<String>) -> Result<Vec<CustomPalette>, String> {
+    let trimmed = name.trim().to_string();
+    if trimmed.is_empty() || colors.len() < 2 {
+        return Err("Palette needs a name and at least 2 colors.".into());
+    }
+    let mut items = list_palettes(app.clone());
+    items.retain(|p| p.name.to_lowercase() != trimmed.to_lowercase());
+    items.push(CustomPalette { name: trimmed, colors });
+    let path = config_file_path(&app, "palettes.json")?;
+    let json = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| format!("Failed saving custom palette: {e}"))?;
+    Ok(items)
+}
+
+#[tauri::command]
+fn delete_custom_palette(app: AppHandle, name: String) -> Result<Vec<CustomPalette>, String> {
+    let mut items = list_palettes(app.clone());
+    items.retain(|p| p.name != name);
+    let path = config_file_path(&app, "palettes.json")?;
+    let json = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| format!("Failed deleting custom palette: {e}"))?;
+    Ok(items)
+}
+
+#[tauri::command]
+fn list_recipes(app: AppHandle) -> Vec<StyleRecipe> {
+    let Ok(path) = config_file_path(&app, "recipes.json") else {
+        return Vec::new();
+    };
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_recipe(app: AppHandle, name: String, settings: serde_json::Value) -> Result<Vec<StyleRecipe>, String> {
+    let trimmed = name.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Recipe name cannot be empty.".into());
+    }
+    let mut items = list_recipes(app.clone());
+    items.retain(|r| r.name.to_lowercase() != trimmed.to_lowercase());
+    items.push(StyleRecipe { name: trimmed, settings });
+    let path = config_file_path(&app, "recipes.json")?;
+    let json = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| format!("Failed saving recipe: {e}"))?;
+    Ok(items)
+}
+
+#[tauri::command]
+fn delete_recipe(app: AppHandle, name: String) -> Result<Vec<StyleRecipe>, String> {
+    let mut items = list_recipes(app.clone());
+    items.retain(|r| r.name != name);
+    let path = config_file_path(&app, "recipes.json")?;
+    let json = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| format!("Failed deleting recipe: {e}"))?;
+    Ok(items)
+}
+
+#[tauri::command]
+async fn pick_batch_files(app: AppHandle) -> Result<BatchPickResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+            .blocking_pick_files()
+        else {
+            return Ok(BatchPickResponse {
+                cancelled: true,
+                files: Vec::new(),
+            });
+        };
+
+        let mut files = Vec::new();
+        for fp in picked {
+            let Ok(src_path) = fp.into_path() else { continue };
+            let filename = src_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "image.png".into());
+            let Ok(raw) = fs::read(&src_path) else { continue };
+            if let Ok(staged) = stage_media_bytes(&app, &raw, &filename) {
+                if !staged.is_video && !staged.path.is_empty() {
+                    files.push(BatchFileItem {
+                        path: staged.path,
+                        filename: staged.filename,
+                        natural_width: staged.natural_width,
+                        natural_height: staged.natural_height,
+                    });
+                }
+            }
+        }
+        Ok(BatchPickResponse {
+            cancelled: false,
+            files,
+        })
+    })
+    .await
+    .map_err(|e| format!("Batch file picker failed: {e}"))?
+}
+
+#[tauri::command]
+async fn pick_output_dir(app: AppHandle) -> Result<DirPickResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(DirPickResponse {
+                cancelled: true,
+                path: String::new(),
+            });
+        };
+        let p = folder.into_path().map_err(|e| format!("Invalid folder: {e}"))?;
+        Ok(DirPickResponse {
+            cancelled: false,
+            path: p.to_string_lossy().to_string(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Folder picker failed: {e}"))?
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchInputItem {
+    pub path: String,
+    pub filename: String,
+    #[serde(default)]
+    pub natural_width: u32,
+    #[serde(default)]
+    pub natural_height: u32,
+}
+
+#[tauri::command]
+async fn run_batch(
+    app: AppHandle,
+    req: RenderRequest,
+    files: Vec<BatchInputItem>,
+    output_dir: String,
+    match_aspect: bool,
+) -> Result<BatchRunResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if files.is_empty() {
+            return Err("Add at least one image to the batch queue.".into());
+        }
+        let out_dir = PathBuf::from(&output_dir);
+        fs::create_dir_all(&out_dir).map_err(|e| format!("Could not create output directory: {e}"))?;
+
+        let ext = match req.format.as_str() {
+            "gif" => "gif",
+            "svg" => "svg",
+            _ => "png",
+        };
+        let pal_slug = if req.custom_colors.len() >= 2 { "custom" } else { req.palette.as_str() };
+
+        let mut succeeded = 0usize;
+        let mut errors = Vec::new();
+
+        for item in &files {
+            let mut item_req = req.clone();
+            item_req.mode = "image".into();
+            item_req.image_path = item.path.clone();
+            if match_aspect && item.natural_width > 0 && item.natural_height > 0 {
+                let aspect = item.natural_width as f64 / item.natural_height as f64;
+                let long_edge = req.width.max(req.height) as f64;
+                if aspect >= 1.0 {
+                    item_req.width = long_edge.round() as i32;
+                    item_req.height = (long_edge / aspect).round().max(64.0) as i32;
+                } else {
+                    item_req.height = long_edge.round() as i32;
+                    item_req.width = (long_edge * aspect).round().max(64.0) as i32;
+                }
+            }
+
+            let stem = Path::new(&item.filename)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "image".into());
+            let out_file = out_dir.join(format!("{}_{}_{}.{}", stem, pal_slug, req.dither, ext));
+
+            match invoke_engine(&app, &item_req, &out_file) {
+                Ok(()) => succeeded += 1,
+                Err(e) => errors.push(format!("{}: {}", item.filename, e)),
+            }
+        }
+
+        let total = files.len();
+        Ok(BatchRunResponse {
+            total,
+            succeeded,
+            failed: total - succeeded,
+            output_dir,
+            errors,
+        })
+    })
+    .await
+    .map_err(|e| format!("Batch job failed: {e}"))?
+}
+
+fn parse_semver_tuple(v: &str) -> (u32, u32, u32) {
+    let clean = v.trim().trim_start_matches('v');
+    let mut parts = clean.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+async fn check_update() -> Result<UpdateCheckResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let mut cmd = Command::new("curl");
+        cmd.args([
+            "-fsSL",
+            "--max-time",
+            "6",
+            "-H",
+            "User-Agent: super-dither-desktop",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "https://api.github.com/repos/natrej/super-dither/releases/latest",
+        ]);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+
+        let Ok(out) = cmd.output() else {
+            return Ok(UpdateCheckResponse {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                release_url: "https://github.com/natrej/super-dither/releases".into(),
+            });
+        };
+        if !out.status.success() {
+            return Ok(UpdateCheckResponse {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                release_url: "https://github.com/natrej/super-dither/releases".into(),
+            });
+        }
+
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let tag = json.get("tag_name").and_then(|v| v.as_str()).unwrap_or(&current).to_string();
+        let html_url = json
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("https://github.com/natrej/super-dither/releases")
+            .to_string();
+        let has_update = parse_semver_tuple(&tag) > parse_semver_tuple(&current);
+
+        Ok(UpdateCheckResponse {
+            current_version: current,
+            latest_version: tag,
+            has_update,
+            release_url: html_url,
+        })
+    })
+    .await
+    .map_err(|e| format!("Update check failed: {e}"))?
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only https:// URLs can be opened.".into());
+    }
+    #[cfg(target_os = "macos")]
+    let status = Command::new("open").arg(&url).status();
+    #[cfg(target_os = "linux")]
+    let status = Command::new("xdg-open").arg(&url).status();
+    #[cfg(target_os = "windows")]
+    let status = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", &url]);
+        c.creation_flags(0x08000000);
+        c.status()
+    };
+
+    status
+        .map_err(|e| format!("Failed opening URL: {e}"))
+        .map(|_| ())
 }
 
 #[tauri::command]
@@ -455,7 +1063,7 @@ fn save_settings(
     gemini_api_key: String,
     openai_api_key: String,
 ) -> Result<(), String> {
-    let path = keys_file_path(&app)?;
+    let path = config_file_path(&app, "keys.json")?;
     let data = ApiKeys {
         gemini_api_key,
         openai_api_key,
@@ -473,6 +1081,18 @@ pub fn run() {
             export_file,
             pick_input_file,
             stage_upload,
+            extract_palette,
+            list_palettes,
+            save_custom_palette,
+            delete_custom_palette,
+            list_recipes,
+            save_recipe,
+            delete_recipe,
+            pick_batch_files,
+            pick_output_dir,
+            run_batch,
+            check_update,
+            open_external_url,
             get_settings,
             save_settings
         ])

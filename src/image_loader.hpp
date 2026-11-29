@@ -22,6 +22,8 @@ struct ImageInputConfig {
     bool drawBorder = false;
     bool darkBackground = true;
     double contrast = 1.0; // subtle tonal S-curve / contrast boost if desired
+    double cropX = 0.0;    // horizontal cover-crop pan offset [-1.0, +1.0]
+    double cropY = 0.0;    // vertical cover-crop pan offset [-1.0, +1.0]
 };
 
 namespace detail {
@@ -288,16 +290,18 @@ inline RenderImage loadRasterImage(const std::string& path, const ImageInputConf
     const int innerW = innerX1 - innerX0;
     const int innerH = innerY1 - innerY0;
 
-    // Aspect-preserving center-crop ("cover") resampling with crisp bicubic/bilinear interpolation
+    // Aspect-preserving cover-crop resampling with pan offset [-1, +1]
     const double srcAspect = static_cast<double>(src.width) / static_cast<double>(src.height);
     const double dstAspect = static_cast<double>(innerW) / static_cast<double>(innerH);
+    const double panX = std::clamp(cfg.cropX, -1.0, 1.0);
+    const double panY = std::clamp(cfg.cropY, -1.0, 1.0);
     double cropX0 = 0.0, cropY0 = 0.0, cropW = src.width, cropH = src.height;
     if (srcAspect > dstAspect) {
         cropW = src.height * dstAspect;
-        cropX0 = 0.5 * (src.width - cropW);
+        cropX0 = 0.5 * (src.width - cropW) * (1.0 + panX);
     } else {
         cropH = src.width / dstAspect;
-        cropY0 = 0.5 * (src.height - cropH);
+        cropY0 = 0.5 * (src.height - cropH) * (1.0 + panY);
     }
 
     auto sampleSrc = [&](double sx, double sy, int ch) -> float {

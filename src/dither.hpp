@@ -30,7 +30,10 @@ enum class DitherMethod {
     JJN,
     Stucki,
     Bayer8,
-    Modulation // Topographic luminance-displaced scanline halftone + gritty Bayer shadow dither
+    Modulation, // Topographic luminance-displaced scanline halftone + gritty Bayer shadow dither
+    BlueNoise,  // High-frequency organic blue-noise threshold mask (zero grid/worm artifacts)
+    Halftone,   // Rotated AM circular halftone dot screen (multi-angle rosette for color palettes)
+    Crosshatch  // Sobel contour-aligned copperplate directional crosshatching
 };
 
 enum class PalettePreset {
@@ -85,6 +88,7 @@ struct IndexedImage8 {
 struct DitherOptions {
     DitherMethod method = DitherMethod::Atkinson;
     PalettePreset palette = PalettePreset::Ink;
+    std::vector<RGB8> customPalette; // optional 2..16 custom ink colors (overrides preset when >= 2)
     int dotScale = 2;          // 1 = native 1px dots, 2 = crisp 2x2 micro-stipple at 300+ DPI
     bool serpentine = true;    // alternating scanlines eliminate directional worms
     double gamma = 1.0;        // tonal adjustment prior to dithering
@@ -188,6 +192,15 @@ inline std::vector<RGB8> getPaletteColors(PalettePreset preset) {
     return {{20, 19, 24}, {245, 241, 232}};
 }
 
+inline std::vector<RGB8> resolvePaletteColors(const DitherOptions& opt) {
+    if (opt.customPalette.size() >= 2) {
+        std::vector<RGB8> pal = opt.customPalette;
+        if (pal.size() > 16) pal.resize(16);
+        return pal;
+    }
+    return getPaletteColors(opt.palette);
+}
+
 inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherOptions& opt) {
     const int W = src.width;
     const int H = src.height;
@@ -195,10 +208,11 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
     const int gw = (W + dot - 1) / dot;
     const int gh = (H + dot - 1) / dot;
 
-    const auto palette = getPaletteColors(opt.palette);
+    const bool hasCustom = (opt.customPalette.size() >= 2);
+    const auto palette = resolvePaletteColors(opt);
     const bool isMono = (palette.size() == 2);
-    const bool isRamp = isOrderedRampPalette(opt.palette);
-    const bool darkBg = isDarkBackgroundPalette(opt.palette);
+    const bool isRamp = (!hasCustom && isOrderedRampPalette(opt.palette));
+    const bool darkBg = hasCustom ? false : isDarkBackgroundPalette(opt.palette);
     const uint8_t bgIdx = darkBg ? 0 : static_cast<uint8_t>(palette.size() - 1);
 
     std::vector<std::array<float, 3>> palF(palette.size());
@@ -399,7 +413,7 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
                 double phase = (static_cast<double>(y) / pitch) + warpAmp * Ls + ripple - scrollShift;
                 double wave = 0.5 + 0.5 * std::cos(phase * 6.283185307179586);
 
-                if (opt.palette == PalettePreset::Marathon) {
+                if (!hasCustom && opt.palette == PalettePreset::Marathon) {
                     // Chiaroscuro black-crush so dark shadows fall cleanly into true #000000 void
                     double Lp = std::pow(std::clamp(L, 0.0, 1.0), 1.18);
 
@@ -438,7 +452,7 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
                             indices[idx] = 2; // saturated Marathon signal red trough
                         }
                     }
-                } else if (opt.palette == PalettePreset::Moonlight) {
+                } else if (!hasCustom && opt.palette == PalettePreset::Moonlight) {
                     // Nocturnal Moonlight Rutt-Etra Modulation:
                     // Deep abyssal navy -> Prussian indigo Bayer stipple -> twilight slate/sea-mist waves
                     // -> luminous pale lunar silver & pearl-white highlight ribbons (+ warm lantern-gold preservation!)
@@ -497,7 +511,7 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
                             indices[idx] = 3; // silvery sea-mist trough
                         }
                     }
-                } else if (opt.palette == PalettePreset::Solar) {
+                } else if (!hasCustom && opt.palette == PalettePreset::Solar) {
                     // Celestial Solar Chiaroscuro Rutt-Etra Modulation:
                     // Storm obsidian -> brooding twilight slate Bayer stipple -> burnished bronze & golden amber waves
                     // -> radiant liquid sunlight gold & blinding sun-core white ribbons!
@@ -562,7 +576,7 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
 
         // 3. Crisp geometric HUD L-bracket / square accents snapped to bright focal contours
         //    (signal red on Marathon, lantern gold on Moonlight, solar flare gold on Solar)
-        if (opt.glitchAccents &&
+        if (!hasCustom && opt.glitchAccents &&
             (opt.palette == PalettePreset::Marathon ||
              opt.palette == PalettePreset::Moonlight ||
              opt.palette == PalettePreset::Solar)) {
@@ -668,6 +682,169 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
                 }
             }
         }
+    } else if (opt.method == DitherMethod::BlueNoise) {
+        // High-frequency Interleaved Gradient Noise + R2 quasirandom golden-ratio blue-noise threshold
+        // Produces organic film-like stipple with zero grid/worm artifacts and rock-steady video stability
+        auto blueNoiseAt = [](int x, int y) -> float {
+            double fx = static_cast<double>(x);
+            double fy = static_cast<double>(y);
+            double ign = std::fmod(52.9829189 * std::fmod(0.06711056 * fx + 0.00583715 * fy, 1.0), 1.0);
+            // Blend with 2nd-order shifted IGN for even flatter high-frequency blue spectrum
+            double ign2 = std::fmod(52.9829189 * std::fmod(0.06711056 * (fx + 5.588238) + 0.00583715 * (fy + 11.176476), 1.0), 1.0);
+            // Triangular-PDF-like centered noise in [-0.5, +0.5]
+            return static_cast<float>(0.5 * (ign + ign2) - 0.5);
+        };
+
+        #pragma omp parallel for schedule(static)
+        for (int y = 0; y < gh; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                size_t idx = static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x);
+                if (cellMask[idx] == 0) {
+                    indices[idx] = bgIdx;
+                    continue;
+                }
+                float t = blueNoiseAt(x, y);
+                if (isMono) {
+                    indices[idx] = (buf[idx * 3 + 0] + t >= 0.5f) ? 1 : 0;
+                } else if (isRamp) {
+                    float v = std::clamp(buf[idx * 3 + 0] + t * 0.42f, 0.0f, 1.0f);
+                    indices[idx] = findNearest(v, v, v);
+                } else {
+                    float spread = 0.36f;
+                    float r = std::clamp(buf[idx * 3 + 0] + t * spread, 0.0f, 1.0f);
+                    float g = std::clamp(buf[idx * 3 + 1] + t * spread, 0.0f, 1.0f);
+                    float b = std::clamp(buf[idx * 3 + 2] + t * spread, 0.0f, 1.0f);
+                    indices[idx] = findNearest(r, g, b);
+                }
+            }
+        }
+    } else if (opt.method == DitherMethod::Halftone) {
+        // Rotated AM Circular Halftone Dot Screen (45° engraving mono; multi-angle CMYK-style rosette for color)
+        const double cell = std::max(5.0, static_cast<double>(std::min(gw, gh)) / 120.0);
+        auto screenDot = [&](double x, double y, double angleDeg) -> double {
+            double rad = angleDeg * 0.017453292519943295;
+            double c = std::cos(rad);
+            double s = std::sin(rad);
+            double u = (x * c - y * s) / cell;
+            double v = (x * s + y * c) / cell;
+            double fu = u - std::floor(u) - 0.5;
+            double fv = v - std::floor(v) - 0.5;
+            // Normalized circular dot metric in [0, 1] (0 at cell center, 1 at corners)
+            double d = std::sqrt(fu * fu + fv * fv) * 1.41421356;
+            return std::clamp(d, 0.0, 1.0);
+        };
+
+        #pragma omp parallel for schedule(static)
+        for (int y = 0; y < gh; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                size_t idx = static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x);
+                if (cellMask[idx] == 0) {
+                    indices[idx] = bgIdx;
+                    continue;
+                }
+                if (isMono) {
+                    double l = std::clamp(static_cast<double>(buf[idx * 3 + 0]), 0.0, 1.0);
+                    double d = screenDot(x, y, 45.0);
+                    // Ink dot grows from center in dark areas (l=0 => full ink, l=1 => pure paper)
+                    double radius = std::sqrt(std::clamp(1.0 - l, 0.0, 1.0));
+                    indices[idx] = (d < radius) ? 0 : 1;
+                } else if (isRamp) {
+                    double l = std::clamp(static_cast<double>(buf[idx * 3 + 0]), 0.0, 1.0);
+                    double d = screenDot(x, y, 45.0) - 0.5;
+                    float v = std::clamp(static_cast<float>(l + d * 0.42), 0.0f, 1.0f);
+                    indices[idx] = findNearest(v, v, v);
+                } else {
+                    // Angled multi-ink screenprint rosette (15°, 75°, 0° channels)
+                    double dR = screenDot(x, y, 15.0) - 0.5;
+                    double dG = screenDot(x, y, 75.0) - 0.5;
+                    double dB = screenDot(x, y, 0.0)  - 0.5;
+                    float spread = 0.44f;
+                    float r = std::clamp(buf[idx * 3 + 0] + static_cast<float>(dR) * spread, 0.0f, 1.0f);
+                    float g = std::clamp(buf[idx * 3 + 1] + static_cast<float>(dG) * spread, 0.0f, 1.0f);
+                    float b = std::clamp(buf[idx * 3 + 2] + static_cast<float>(dB) * spread, 0.0f, 1.0f);
+                    indices[idx] = findNearest(r, g, b);
+                }
+            }
+        }
+    } else if (opt.method == DitherMethod::Crosshatch) {
+        // Directional Copperplate Crosshatching guided by Sobel luminance gradients
+        std::vector<float> luma(static_cast<size_t>(gw) * static_cast<size_t>(gh), 0.0f);
+        for (size_t i = 0; i < luma.size(); ++i) {
+            luma[i] = 0.299f * buf[i * 3 + 0] + 0.587f * buf[i * 3 + 1] + 0.114f * buf[i * 3 + 2];
+        }
+
+        // Smooth luminance slightly for stable contour tangent directions
+        std::vector<float> sm(luma.size(), 0.0f);
+        for (int y = 0; y < gh; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                float s = 0.0f;
+                int cnt = 0;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    int yy = std::clamp(y + dy, 0, gh - 1);
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        int xx = std::clamp(x + dx, 0, gw - 1);
+                        s += luma[static_cast<size_t>(yy) * static_cast<size_t>(gw) + static_cast<size_t>(xx)];
+                        ++cnt;
+                    }
+                }
+                sm[static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x)] = s / static_cast<float>(cnt);
+            }
+        }
+
+        const double spacing = std::max(4.5, static_cast<double>(std::min(gw, gh)) / 135.0);
+        const double strokeW = 0.22; // fraction of pitch
+
+        #pragma omp parallel for schedule(static)
+        for (int y = 0; y < gh; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                size_t idx = static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x);
+                if (cellMask[idx] == 0) {
+                    indices[idx] = bgIdx;
+                    continue;
+                }
+
+                int xm = std::max(0, x - 1), xp = std::min(gw - 1, x + 1);
+                int ym = std::max(0, y - 1), yp = std::min(gh - 1, y + 1);
+                float gx = sm[static_cast<size_t>(y) * gw + xp] - sm[static_cast<size_t>(y) * gw + xm];
+                float gy = sm[static_cast<size_t>(yp) * gw + x] - sm[static_cast<size_t>(ym) * gw + x];
+                double gradMag = std::sqrt(static_cast<double>(gx * gx + gy * gy));
+
+                // Quantize orientation gently toward dominant contour angle or classic 45° engraving angle
+                double baseAngle = (gradMag > 0.015) ? (std::atan2(gy, gx) + 1.57079632679) : 0.78539816339;
+                // Snap angle smoothly into 12 discrete directions to prevent noisy moire
+                double snapStep = 3.14159265358979 / 12.0;
+                double ang1 = std::round(baseAngle / snapStep) * snapStep;
+                double ang2 = ang1 + 1.0471975512; // +60°
+                double ang3 = ang1 - 1.0471975512; // -60°
+
+                auto hatchHit = [&](double ang, double sp, double widthFrac) -> bool {
+                    double p = (x * std::cos(ang) + y * std::sin(ang)) / sp;
+                    double f = std::abs(p - std::round(p));
+                    return f < widthFrac;
+                };
+
+                double l = std::clamp(static_cast<double>(luma[idx]), 0.0, 1.0);
+                double darkness = 1.0 - l;
+                bool inked = false;
+                if (darkness > 0.22 && hatchHit(ang1, spacing, strokeW)) inked = true;
+                if (darkness > 0.46 && hatchHit(ang2, spacing, strokeW)) inked = true;
+                if (darkness > 0.68 && hatchHit(ang3, spacing * 0.85, strokeW * 1.1)) inked = true;
+                if (darkness > 0.86 && hatchHit(ang1 + 1.5707963, spacing * 0.65, strokeW * 1.25)) inked = true;
+
+                if (isMono) {
+                    indices[idx] = inked ? 0 : 1;
+                } else if (isRamp) {
+                    float v = inked ? std::max(0.0f, luma[idx] - 0.32f) : std::min(1.0f, luma[idx] + 0.24f);
+                    indices[idx] = findNearest(v, v, v);
+                } else {
+                    float boost = inked ? 0.68f : 1.18f;
+                    float r = std::clamp(buf[idx * 3 + 0] * boost, 0.0f, 1.0f);
+                    float g = std::clamp(buf[idx * 3 + 1] * boost, 0.0f, 1.0f);
+                    float b = std::clamp(buf[idx * 3 + 2] * boost, 0.0f, 1.0f);
+                    indices[idx] = findNearest(r, g, b);
+                }
+            }
+        }
     } else {
         struct Tap { int dx; int dy; float w; };
         std::vector<Tap> kernel;
@@ -706,6 +883,9 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
                 break;
             case DitherMethod::Bayer8:
             case DitherMethod::Modulation:
+            case DitherMethod::BlueNoise:
+            case DitherMethod::Halftone:
+            case DitherMethod::Crosshatch:
                 break;
         }
 
@@ -789,7 +969,7 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
 }
 
 inline RgbImage8 applyDithering(const RenderImage& src, const DitherOptions& opt) {
-    const auto palette = getPaletteColors(opt.palette);
+    const auto palette = resolvePaletteColors(opt);
     IndexedImage8 idxImg = applyDitheringIndexed(src, opt);
 
     RgbImage8 out;

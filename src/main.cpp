@@ -6,11 +6,14 @@
 #include "prompt_gen.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
+#include "svg_writer.hpp"
+#include "tone.hpp"
 #include "scenes/flower_scene.hpp"
 #include "scenes/hell_scene.hpp"
 #include "scenes/moon_sea_scene.hpp"
 #include "scenes/dungeon_skeleton_scene.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -19,6 +22,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -26,6 +30,7 @@ struct CliConfig {
     std::string sceneName = "flower";
     std::string objPath;
     std::string imagePath;
+    std::string framesDir;
     std::string promptText;
     std::string provider = "auto";
     std::string model;
@@ -39,12 +44,18 @@ struct CliConfig {
     bool heightSet = false;
     bool dotScaleSet = false;
     bool gifMode = false;
+    bool svgMode = false;
     int gifFrames = 24;
     int gifFps = 12;
     double gamma = 1.0;
     double openness = 1.0;
     double yawDeg = 0.0;
     double pitchDeg = 0.0;
+    double cropX = 0.0;
+    double cropY = 0.0;
+    super_dither::ToneOptions tone;
+    std::vector<super_dither::RGB8> customColors;
+    int extractPaletteCount = 0;
     std::optional<uint64_t> seed;
     std::optional<bool> drawBorder;
     super_dither::DitherMethod dither = super_dither::DitherMethod::Atkinson;
@@ -76,42 +87,43 @@ std::string slugifyPrompt(const std::string& text) {
 
 void printUsage(const char* prog) {
     std::cout
-        << "super-dither — Unified High-DPI Prompt, Image, OBJ, GIF & Procedural 3D Dithering Engine (C++20)\n\n"
+        << "super-dither — Unified High-DPI Image, Video, Prompt, OBJ, GIF & SVG Dithering Engine (C++20)\n\n"
         << "Usage: " << prog << " [options]\n\n"
         << "Subject Selection:\n"
-        << "  -p, --prompt \"<text>\"     Generate a photorealistic studio base plate from a text prompt\n"
-        << "                            (uses GEMINI_API_KEY / GOOGLE_API_KEY or OPENAI_API_KEY)\n"
-        << "  -i, --image <path.png>    Load any photorealistic raster image (PNG / PPM / PGM)\n"
-        << "  --obj <path.obj>          Load any external Wavefront .obj 3D model\n"
-        << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon | dungeon (default: flower)\n\n"
-        << "Prompt Generation Controls (--prompt):\n"
-        << "  --provider <name>         auto | gemini | openai (default: auto)\n"
-        << "  --model <id>              Override image generation model ID (or set SUPER_DITHER_MODEL)\n"
-        << "  --save-base <path.png>    Keep the generated photorealistic base PNG at this path\n"
-        << "  --raw-prompt              Send prompt verbatim without photorealistic studio lighting enhancer\n\n"
-        << "Animated GIF Controls (--gif or -o *.gif):\n"
-        << "  --gif                     Output a seamless looping animated CRT/modulation GIF (defaults 720x900)\n"
-        << "  --frames <n>              Number of frames in the seamless loop (default: 24)\n"
-        << "  --fps <n>                 Playback frame rate in frames per second (default: 12)\n\n"
-        << "Output & Dithering:\n"
-        << "  -o, --output <path>       Output PNG or GIF path (default: <subject>.png / .gif)\n"
-        << "  -w, --width <px>          Image width in pixels (default: 2400, or 720 for --gif)\n"
-        << "  -h, --height <px>         Image height in pixels (default: 3000, or 900 for --gif)\n"
-        << "  --dpi <n>                 PNG pHYs print DPI metadata (default: 300)\n"
-        << "  --dot-scale <n>           Dither dot block size in pixels (default: 2, or 1 for --gif)\n"
-        << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 | modulation (default: atkinson)\n"
-        << "  --palette <preset>        ink | noir | cobalt | risograph | moonlight |\n"
-        << "                            etching | obsidian | brimstone | sanguine | marathon | solar | pastel\n"
-        << "  --gamma <val>             Pre-dither tonal gamma adjustment (default: 1.0)\n"
-        << "  --no-serpentine           Disable alternating serpentine error diffusion\n"
-        << "  --no-glitch               Disable geometric HUD accent blocks in modulation mode\n\n"
-        << "Scene & Framing Controls:\n"
-        << "  --yaw <deg>               [obj] Rotate model around vertical Y axis in degrees\n"
-        << "  --pitch <deg>             [obj] Tilt model around horizontal X axis in degrees\n"
-        << "  --closeup                 [dungeon] Heroic dramatic close-up bust & skull framing\n"
-        << "  --border / --no-border    Force archival double-ruled engraving plate border on/off\n"
-        << "  --openness <val>          [flower] Bloom openness 0.75-1.15 (default: 1.0)\n"
-        << "  --seed <n>                Deterministic procedural geometry seed\n"
+        << "  -i, --image <path.png>    Load any raster image (PNG / PPM / PGM)\n"
+        << "  --frames-dir <dir>        Dither a sorted folder of PNG frames into a looping GIF\n"
+        << "  -p, --prompt \"<text>\"     Generate a photorealistic base plate from text\n"
+        << "  --obj <path.obj>          Render any Wavefront .obj 3D mesh (+ 360° turntable with --gif)\n"
+        << "  -s, --scene <name>        Built-in procedural scene: flower | hell | moon | dungeon\n\n"
+        << "Output & Formats:\n"
+        << "  -o, --output <path>       Output path (.png, .gif, or .svg)\n"
+        << "  --gif                     Output animated GIF (auto-enabled on *.gif)\n"
+        << "  --svg                     Output plotter/laser vector SVG (auto-enabled on *.svg)\n"
+        << "  --frames <n>              Number of frames for GIF/turntable loops (default: 24)\n"
+        << "  --fps <n>                 GIF playback frame rate (default: 12)\n"
+        << "  -w, --width <px>          Output width in pixels (default: 2400, or 720 for GIF)\n"
+        << "  -h, --height <px>         Output height in pixels (default: 3000, or 900 for GIF)\n"
+        << "  --dpi <n>                 Physical print DPI metadata (default: 300)\n"
+        << "  --dot-scale <n>           Dither dot block size in pixels (default: 2, or 1 for GIF)\n\n"
+        << "Dither, Palette & Tone Lab:\n"
+        << "  --dither <mode>           atkinson | floyd | jjn | stucki | bayer8 | modulation |\n"
+        << "                            bluenoise | halftone | crosshatch\n"
+        << "  --palette <preset>        ink | noir | cobalt | risograph | moonlight | etching |\n"
+        << "                            obsidian | brimstone | sanguine | marathon | solar | pastel\n"
+        << "  --colors \"#hex,#hex,...\"  Custom 2-16 ink hex palette (overrides --palette)\n"
+        << "  --extract-palette <n>     Extract n dominant hex colors from --image and print JSON\n"
+        << "  --gamma <val>             Pre-dither tonal gamma (default: 1.0)\n"
+        << "  --exposure <ev>           Exposure adjustment in EV stops [-2.0..+2.0]\n"
+        << "  --contrast <val>          Contrast multiplier around midpoint [0.2..2.5]\n"
+        << "  --shadows <val>           Lift/crush shadow tones [-1.0..+1.0]\n"
+        << "  --highlights <val>        Boost/recover highlights [-1.0..+1.0]\n"
+        << "  --sharpen <val>           Pre-dither unsharp mask strength [0.0..2.0]\n"
+        << "  --invert                  Invert tones before dithering\n"
+        << "  --crop-x / --crop-y <v>   Cover-crop pan offset [-1.0..+1.0]\n"
+        << "  --yaw / --pitch <deg>     [obj] Initial rotation in degrees\n"
+        << "  --border / --no-border    Toggle archival double-ruled border\n"
+        << "  --no-serpentine           Disable serpentine scanline alternation\n"
+        << "  --no-glitch               Disable HUD edge accents in modulation mode\n"
         << "  --help                    Show this help message\n";
 }
 
@@ -133,21 +145,20 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.sceneName = needVal(arg);
             if (cfg.sceneName != "flower" && cfg.sceneName != "hell" &&
                 cfg.sceneName != "moon" && cfg.sceneName != "dungeon") {
-                std::cerr << "Error: unknown scene '" << cfg.sceneName << "' (expected flower | hell | moon | dungeon)\n";
+                std::cerr << "Error: unknown scene '" << cfg.sceneName << "'\n";
                 std::exit(1);
             }
         } else if (arg == "--obj") {
             cfg.objPath = needVal(arg);
         } else if (arg == "-i" || arg == "--image") {
             cfg.imagePath = needVal(arg);
+        } else if (arg == "--frames-dir") {
+            cfg.framesDir = needVal(arg);
+            cfg.gifMode = true;
         } else if (arg == "-p" || arg == "--prompt") {
             cfg.promptText = needVal(arg);
         } else if (arg == "--provider") {
             cfg.provider = needVal(arg);
-            if (cfg.provider != "auto" && cfg.provider != "gemini" && cfg.provider != "openai") {
-                std::cerr << "Error: unknown provider '" << cfg.provider << "' (expected auto | gemini | openai)\n";
-                std::exit(1);
-            }
         } else if (arg == "--model") {
             cfg.model = needVal(arg);
         } else if (arg == "--save-base") {
@@ -156,6 +167,8 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.rawPrompt = true;
         } else if (arg == "--gif") {
             cfg.gifMode = true;
+        } else if (arg == "--svg") {
+            cfg.svgMode = true;
         } else if (arg == "--frames") {
             cfg.gifFrames = std::max(2, std::stoi(needVal(arg)));
         } else if (arg == "--fps") {
@@ -175,6 +188,27 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             cfg.dotScaleSet = true;
         } else if (arg == "--gamma") {
             cfg.gamma = std::stod(needVal(arg));
+        } else if (arg == "--exposure") {
+            cfg.tone.exposure = std::stod(needVal(arg));
+        } else if (arg == "--contrast") {
+            cfg.tone.contrast = std::stod(needVal(arg));
+        } else if (arg == "--shadows") {
+            cfg.tone.shadows = std::stod(needVal(arg));
+        } else if (arg == "--highlights") {
+            cfg.tone.highlights = std::stod(needVal(arg));
+        } else if (arg == "--sharpen") {
+            cfg.tone.sharpen = std::stod(needVal(arg));
+        } else if (arg == "--invert") {
+            cfg.tone.invert = true;
+        } else if (arg == "--crop-x") {
+            cfg.cropX = std::stod(needVal(arg));
+        } else if (arg == "--crop-y") {
+            cfg.cropY = std::stod(needVal(arg));
+        } else if (arg == "--colors") {
+            cfg.customColors = super_dither::parseHexPalette(needVal(arg));
+            cfg.paletteName = "custom";
+        } else if (arg == "--extract-palette") {
+            cfg.extractPaletteCount = std::clamp(std::stoi(needVal(arg)), 2, 16);
         } else if (arg == "--openness") {
             cfg.openness = std::stod(needVal(arg));
         } else if (arg == "--yaw") {
@@ -201,6 +235,9 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
             else if (cfg.ditherName == "stucki") cfg.dither = super_dither::DitherMethod::Stucki;
             else if (cfg.ditherName == "bayer8") cfg.dither = super_dither::DitherMethod::Bayer8;
             else if (cfg.ditherName == "modulation") cfg.dither = super_dither::DitherMethod::Modulation;
+            else if (cfg.ditherName == "bluenoise") cfg.dither = super_dither::DitherMethod::BlueNoise;
+            else if (cfg.ditherName == "halftone") cfg.dither = super_dither::DitherMethod::Halftone;
+            else if (cfg.ditherName == "crosshatch") cfg.dither = super_dither::DitherMethod::Crosshatch;
             else {
                 std::cerr << "Error: unknown dither mode '" << cfg.ditherName << "'\n";
                 std::exit(1);
@@ -233,26 +270,29 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
     const bool isObj = !cfg.objPath.empty();
     const bool isImg = !cfg.imagePath.empty();
     const bool isPrompt = !cfg.promptText.empty();
+    const bool isFrames = !cfg.framesDir.empty();
 
     if (!cfg.output.empty()) {
         std::string ext = std::filesystem::path(cfg.output).extension().string();
         for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         if (ext == ".gif") cfg.gifMode = true;
+        if (ext == ".svg") cfg.svgMode = true;
     }
 
-    if (cfg.gifMode) {
+    if (cfg.gifMode && !cfg.svgMode) {
         if (!cfg.widthSet) cfg.width = 720;
         if (!cfg.heightSet) cfg.height = 900;
         if (!cfg.dotScaleSet) cfg.dotScale = 1;
-        // Default GIFs to modulation if user didn't explicitly pick a different dither? Keep explicit or modulation!
     }
 
-    const std::string defaultExt = cfg.gifMode ? ".gif" : ".png";
+    const std::string defaultExt = cfg.svgMode ? ".svg" : (cfg.gifMode ? ".gif" : ".png");
     if (cfg.output.empty()) {
         if (isPrompt) {
             cfg.output = slugifyPrompt(cfg.promptText) + defaultExt;
         } else if (isImg) {
             cfg.output = std::filesystem::path(cfg.imagePath).stem().string() + "_dithered" + defaultExt;
+        } else if (isFrames) {
+            cfg.output = "video_dithered.gif";
         } else if (isObj) {
             cfg.output = std::filesystem::path(cfg.objPath).stem().string() + defaultExt;
         } else {
@@ -262,16 +302,16 @@ bool parseArgs(int argc, char** argv, CliConfig& cfg) {
     if (!cfg.palette.has_value()) {
         if (cfg.dither == super_dither::DitherMethod::Modulation) {
             cfg.palette = super_dither::PalettePreset::Marathon;
-            cfg.paletteName = "marathon";
-        } else if (!isObj && !isImg && !isPrompt && (cfg.sceneName == "hell" || cfg.sceneName == "dungeon")) {
+            if (cfg.paletteName.empty()) cfg.paletteName = "marathon";
+        } else if (!isObj && !isImg && !isPrompt && !isFrames && (cfg.sceneName == "hell" || cfg.sceneName == "dungeon")) {
             cfg.palette = super_dither::PalettePreset::Etching;
-            cfg.paletteName = "etching";
-        } else if (!isObj && !isImg && !isPrompt && cfg.sceneName == "moon") {
+            if (cfg.paletteName.empty()) cfg.paletteName = "etching";
+        } else if (!isObj && !isImg && !isPrompt && !isFrames && cfg.sceneName == "moon") {
             cfg.palette = super_dither::PalettePreset::Cobalt;
-            cfg.paletteName = "cobalt";
+            if (cfg.paletteName.empty()) cfg.paletteName = "cobalt";
         } else {
             cfg.palette = super_dither::PalettePreset::Ink;
-            cfg.paletteName = "ink";
+            if (cfg.paletteName.empty()) cfg.paletteName = "ink";
         }
     }
     return true;
@@ -285,8 +325,141 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // Fast utility mode: extract dominant hex palette from an image and print JSON array
+    if (cfg.extractPaletteCount > 0) {
+        if (cfg.imagePath.empty()) {
+            std::cerr << "Error: --extract-palette requires --image <path>\n";
+            return 1;
+        }
+        try {
+            super_dither::ImageInputConfig icfg;
+            icfg.width = 480;
+            icfg.height = 480;
+            icfg.drawBorder = false;
+            auto img = super_dither::loadRasterImage(cfg.imagePath, icfg);
+            auto colors = super_dither::extractDominantPalette(img, cfg.extractPaletteCount);
+            std::cout << "[";
+            for (size_t i = 0; i < colors.size(); ++i) {
+                if (i > 0) std::cout << ",";
+                std::cout << "\"" << super_dither::rgbToHex(colors[i]) << "\"";
+            }
+            std::cout << "]\n";
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << "Palette extraction error: " << e.what() << "\n";
+            return 1;
+        }
+    }
+
     const auto palette = *cfg.palette;
     const auto t0 = std::chrono::steady_clock::now();
+
+    super_dither::DitherOptions dopt;
+    dopt.method = cfg.dither;
+    dopt.palette = palette;
+    dopt.customPalette = cfg.customColors;
+    dopt.dotScale = cfg.dotScale;
+    dopt.serpentine = cfg.serpentine;
+    dopt.gamma = cfg.gamma;
+    dopt.glitchAccents = cfg.glitchAccents;
+
+    const auto palColors = super_dither::resolvePaletteColors(dopt);
+
+    // ------------------------------------------------------------------------
+    // Mode A: Multi-frame video / sequence directory -> temporally stable GIF
+    // ------------------------------------------------------------------------
+    if (!cfg.framesDir.empty()) {
+        std::vector<std::filesystem::path> framePaths;
+        for (const auto& entry : std::filesystem::directory_iterator(cfg.framesDir)) {
+            if (!entry.is_regular_file()) continue;
+            std::string ext = entry.path().extension().string();
+            for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (ext == ".png" || ext == ".ppm" || ext == ".pgm") {
+                framePaths.push_back(entry.path());
+            }
+        }
+        std::sort(framePaths.begin(), framePaths.end());
+        if (framePaths.empty()) {
+            std::cerr << "Error: no PNG/PPM frames found in " << cfg.framesDir << "\n";
+            return 1;
+        }
+        if (static_cast<int>(framePaths.size()) > cfg.gifFrames && cfg.gifFrames >= 2) {
+            // Evenly subsample to requested max frame count
+            std::vector<std::filesystem::path> sub;
+            sub.reserve(static_cast<size_t>(cfg.gifFrames));
+            for (int i = 0; i < cfg.gifFrames; ++i) {
+                size_t idx = static_cast<size_t>(
+                    (static_cast<double>(i) * static_cast<double>(framePaths.size() - 1)) /
+                    std::max(1.0, static_cast<double>(cfg.gifFrames - 1))
+                );
+                sub.push_back(framePaths[idx]);
+            }
+            framePaths = std::move(sub);
+        }
+
+        const int nFrames = static_cast<int>(framePaths.size());
+        std::vector<super_dither::GifFrame> frames(static_cast<size_t>(nFrames));
+
+        super_dither::ImageInputConfig icfg;
+        icfg.width = cfg.width;
+        icfg.height = cfg.height;
+        icfg.drawBorder = cfg.drawBorder.value_or(false);
+        icfg.darkBackground = cfg.customColors.empty() && super_dither::isDarkBackgroundPalette(palette);
+        icfg.cropX = cfg.cropX;
+        icfg.cropY = cfg.cropY;
+
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (int f = 0; f < nFrames; ++f) {
+            auto img = super_dither::loadRasterImage(framePaths[static_cast<size_t>(f)].string(), icfg);
+            super_dither::applyToneAdjustments(img, cfg.tone);
+            super_dither::DitherOptions fopt = dopt;
+            fopt.animated = false; // temporally stable thresholds prevent static background shimmer
+            auto idx = super_dither::applyDitheringIndexed(img, fopt);
+            frames[static_cast<size_t>(f)] = {idx.width, idx.height, std::move(idx.indices)};
+        }
+
+        super_dither::saveAnimatedGif(cfg.output, frames, palColors, cfg.gifFps, true);
+        std::cout << "super-dither -> " << cfg.output << " (" << nFrames << " video frames @ " << cfg.gifFps << " FPS)\n";
+        return 0;
+    }
+
+    // ------------------------------------------------------------------------
+    // Mode B: 3D OBJ + GIF -> Seamless 360-degree rotating turntable GIF
+    // ------------------------------------------------------------------------
+    if (!cfg.objPath.empty() && cfg.gifMode && !cfg.svgMode) {
+        const int nFrames = std::max(4, cfg.gifFrames);
+        std::vector<super_dither::GifFrame> frames(static_cast<size_t>(nFrames));
+
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (int f = 0; f < nFrames; ++f) {
+            super_dither::ObjSceneConfig ocfg;
+            ocfg.yawDeg = cfg.yawDeg + (360.0 * static_cast<double>(f)) / static_cast<double>(nFrames);
+            ocfg.pitchDeg = cfg.pitchDeg;
+            ocfg.drawBorder = cfg.drawBorder.value_or(false);
+            auto scene = super_dither::loadObjScene(cfg.objPath, ocfg);
+
+            super_dither::RenderOptions ropt;
+            ropt.width = cfg.width;
+            ropt.height = cfg.height;
+            ropt.darkBackground = cfg.customColors.empty() && super_dither::isDarkBackgroundPalette(palette);
+            ropt.colorMode = !cfg.customColors.empty() || super_dither::isMultiColorPalette(palette);
+
+            super_dither::Renderer renderer;
+            auto img = renderer.render(scene, ropt);
+            super_dither::applyToneAdjustments(img, cfg.tone);
+
+            super_dither::DitherOptions fopt = dopt;
+            fopt.animated = (dopt.method == super_dither::DitherMethod::Modulation);
+            fopt.animPhase = static_cast<double>(f) / static_cast<double>(nFrames);
+            fopt.animFrame = f;
+            auto idx = super_dither::applyDitheringIndexed(img, fopt);
+            frames[static_cast<size_t>(f)] = {idx.width, idx.height, std::move(idx.indices)};
+        }
+
+        super_dither::saveAnimatedGif(cfg.output, frames, palColors, cfg.gifFps, true);
+        std::cout << "super-dither -> " << cfg.output << " (360° OBJ turntable, " << nFrames << " frames @ " << cfg.gifFps << " FPS)\n";
+        return 0;
+    }
 
     super_dither::RenderImage continuous;
     std::string subjectLabel;
@@ -324,7 +497,9 @@ int main(int argc, char** argv) {
         icfg.width = cfg.width;
         icfg.height = cfg.height;
         icfg.drawBorder = cfg.drawBorder.value_or(false);
-        icfg.darkBackground = super_dither::isDarkBackgroundPalette(palette);
+        icfg.darkBackground = cfg.customColors.empty() && super_dither::isDarkBackgroundPalette(palette);
+        icfg.cropX = cfg.cropX;
+        icfg.cropY = cfg.cropY;
         continuous = super_dither::loadRasterImage(basePath, icfg);
 
         if (!keepBase) {
@@ -340,12 +515,13 @@ int main(int argc, char** argv) {
         icfg.width = cfg.width;
         icfg.height = cfg.height;
         icfg.drawBorder = cfg.drawBorder.value_or(false);
-        icfg.darkBackground = super_dither::isDarkBackgroundPalette(palette);
+        icfg.darkBackground = cfg.customColors.empty() && super_dither::isDarkBackgroundPalette(palette);
+        icfg.cropX = cfg.cropX;
+        icfg.cropY = cfg.cropY;
         continuous = super_dither::loadRasterImage(cfg.imagePath, icfg);
 
         tRender = std::chrono::steady_clock::now();
     } else {
-        // 1. Build or load the unified Scene descriptor
         super_dither::Scene scene;
         if (!cfg.objPath.empty()) {
             super_dither::ObjSceneConfig ocfg;
@@ -382,30 +558,28 @@ int main(int argc, char** argv) {
         numTris = scene.mesh.triangles.size();
         tScene = std::chrono::steady_clock::now();
 
-        // 2. Render through the single unified high-DPI Renderer
         super_dither::RenderOptions ropt;
         ropt.width = cfg.width;
         ropt.height = cfg.height;
-        ropt.darkBackground = super_dither::isDarkBackgroundPalette(palette);
-        ropt.colorMode = super_dither::isMultiColorPalette(palette);
+        ropt.darkBackground = cfg.customColors.empty() && super_dither::isDarkBackgroundPalette(palette);
+        ropt.colorMode = !cfg.customColors.empty() || super_dither::isMultiColorPalette(palette);
 
         super_dither::Renderer renderer;
         continuous = renderer.render(scene, ropt);
         tRender = std::chrono::steady_clock::now();
     }
 
-    // 3. Apply high-DPI dithering (single PNG or seamless looping animated GIF)
-    super_dither::DitherOptions dopt;
-    dopt.method = cfg.dither;
-    dopt.palette = palette;
-    dopt.dotScale = cfg.dotScale;
-    dopt.serpentine = cfg.serpentine;
-    dopt.gamma = cfg.gamma;
-    dopt.glitchAccents = cfg.glitchAccents;
+    // Apply pre-dither Tone Lab adjustments (exposure, contrast, shadows/highlights, sharpen, invert)
+    super_dither::applyToneAdjustments(continuous, cfg.tone);
 
     std::chrono::steady_clock::time_point tDither, tEnd;
 
-    if (cfg.gifMode) {
+    if (cfg.svgMode) {
+        auto idx = super_dither::applyDitheringIndexed(continuous, dopt);
+        tDither = std::chrono::steady_clock::now();
+        super_dither::saveVectorSvg(cfg.output, continuous, idx, palColors, dopt, cfg.dpi);
+        tEnd = std::chrono::steady_clock::now();
+    } else if (cfg.gifMode) {
         const int nFrames = std::max(2, cfg.gifFrames);
         std::vector<super_dither::GifFrame> frames(static_cast<size_t>(nFrames));
 
@@ -416,27 +590,22 @@ int main(int argc, char** argv) {
             fopt.animPhase = static_cast<double>(f) / static_cast<double>(nFrames);
             fopt.animFrame = f;
 
-            // For non-modulation dither modes, gently oscillate tonal gamma for subtle breathing shimmer
             if (fopt.method != super_dither::DitherMethod::Modulation) {
                 double th = 6.283185307179586 * fopt.animPhase;
                 fopt.gamma = cfg.gamma * (1.0 + 0.06 * std::sin(th));
             }
 
-            super_dither::IndexedImage8 idx = super_dither::applyDitheringIndexed(continuous, fopt);
+            auto idx = super_dither::applyDitheringIndexed(continuous, fopt);
             frames[static_cast<size_t>(f)] = {idx.width, idx.height, std::move(idx.indices)};
         }
 
         tDither = std::chrono::steady_clock::now();
-
-        const auto palColors = super_dither::getPaletteColors(palette);
         super_dither::saveAnimatedGif(cfg.output, frames, palColors, cfg.gifFps, true);
-
         tEnd = std::chrono::steady_clock::now();
     } else {
-        super_dither::RgbImage8 dithered = super_dither::applyDithering(continuous, dopt);
+        auto dithered = super_dither::applyDithering(continuous, dopt);
         tDither = std::chrono::steady_clock::now();
 
-        // 4. Write lossless PNG with exact pHYs DPI metadata
         std::string desc = "super-dither: subject=" + subjectLabel + ", dither=" + cfg.ditherName +
                            ", palette=" + cfg.paletteName + ", " + std::to_string(cfg.dpi) + " DPI";
         super_dither::savePngWithDpi(cfg.output, dithered, cfg.dpi, desc);
@@ -452,7 +621,10 @@ int main(int argc, char** argv) {
 
     std::cout << "super-dither -> " << cfg.output << "\n"
               << "  Subject    : " << subjectLabel << "\n";
-    if (cfg.gifMode) {
+    if (cfg.svgMode) {
+        std::cout << "  Vector SVG : " << cfg.width << " x " << cfg.height << " viewBox ("
+                  << std::fixed << std::setprecision(2) << printW << "\" x " << printH << "\")\n";
+    } else if (cfg.gifMode) {
         std::cout << "  Animation  : " << cfg.width << " x " << cfg.height << " px, "
                   << cfg.gifFrames << " frames @ " << cfg.gifFps << " FPS (seamless infinite loop)\n";
     } else {
@@ -465,13 +637,6 @@ int main(int argc, char** argv) {
     if (cfg.imagePath.empty() && cfg.promptText.empty()) {
         std::cout << "  Geometry   : " << numVerts << " vertices, " << numTris << " triangles\n";
     }
-    if (!cfg.promptText.empty() && !cfg.saveBasePath.empty()) {
-        std::cout << "  Base Plate : " << cfg.saveBasePath << "\n";
-    }
-    std::cout << "  Timings    : " << (cfg.promptText.empty() ? "scene=" : "generate=") << ms(t0, tScene)
-              << "ms, " << (cfg.promptText.empty() && cfg.imagePath.empty() ? "render=" : "load=") << ms(tScene, tRender)
-              << "ms, dither=" << ms(tRender, tDither) << "ms, " << (cfg.gifMode ? "gif=" : "png=") << ms(tDither, tEnd)
-              << "ms (total " << ms(t0, tEnd) << "ms)\n";
-
+    std::cout << "  Timings    : " << ms(t0, tEnd) << "ms\n";
     return 0;
 }
