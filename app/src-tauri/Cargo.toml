@@ -1,6 +1,6 @@
 [package]
 name = "super-dither-desktop"
-version = "1.1.0"
+version = "1.2.0"
 description = "Native desktop studio for super-dither high-DPI dithering, modulation, SVG vector export, video & animated GIFs"
 authors = ["natrej"]
 edition = "2021"
@@ -19,3 +19,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-updater = "2"

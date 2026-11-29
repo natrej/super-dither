@@ -106,6 +106,8 @@ const state = {
   comparePct: 50,
   lastRenderedDataUrl: '',
   updateReleaseUrl: '',
+  updateCanAutoInstall: false,
+  updateVersion: '',
   renderSeq: 0,
   debounceTimer: null
 };
@@ -956,8 +958,22 @@ function wireEvents() {
   // GitHub Avatar Button -> https://github.com/natrej
   el.btnGithub.addEventListener('click', () => openExternalLink('https://github.com/natrej'));
 
-  // Update badge
-  el.btnUpdate.addEventListener('click', () => {
+  // Update badge (one-click in-app install & restart, or browser fallback)
+  el.btnUpdate.addEventListener('click', async () => {
+    if (isTauri() && state.updateCanAutoInstall) {
+      el.btnUpdate.disabled = true;
+      el.btnUpdate.textContent = 'Updating…';
+      showToast(`Downloading ${state.updateVersion || 'update'}…`, 15000);
+      try {
+        await backendInvoke('install_update');
+      } catch (err) {
+        el.btnUpdate.disabled = false;
+        el.btnUpdate.textContent = `Update ${state.updateVersion}`;
+        showToast(err.message || 'Auto-update failed — opening download page.');
+        if (state.updateReleaseUrl) openExternalLink(state.updateReleaseUrl);
+      }
+      return;
+    }
     if (state.updateReleaseUrl) openExternalLink(state.updateReleaseUrl);
   });
 
@@ -1424,8 +1440,13 @@ async function init() {
   backendInvoke('check_update')
     .then((info) => {
       if (info && info.hasUpdate) {
-        state.updateReleaseUrl = info.releaseUrl;
-        el.btnUpdate.textContent = `Update ${info.latestVersion}`;
+        state.updateReleaseUrl = info.releaseUrl || 'https://github.com/natrej/super-dither/releases/latest';
+        state.updateCanAutoInstall = Boolean(info.canAutoInstall);
+        state.updateVersion = info.latestVersion || '';
+        el.btnUpdate.textContent = `Update ${state.updateVersion}`;
+        el.btnUpdate.title = state.updateCanAutoInstall
+          ? `Click to download & install ${state.updateVersion} and restart`
+          : `New release ${state.updateVersion} available on GitHub`;
         el.btnUpdate.hidden = false;
       }
     })
