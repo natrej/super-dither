@@ -82,6 +82,9 @@ inline void savePngWithDpi(const std::string& filepath,
     }
 
     detail::writeTextChunk(png, "Software", "super-dither (C++20)");
+    detail::writeTextChunk(png, "Author", "jertan");
+    detail::writeTextChunk(png, "Copyright", "jertan");
+    detail::writeTextChunk(png, "Origin", "jertan");
     if (!description.empty()) {
         detail::writeTextChunk(png, "Description", description);
     }

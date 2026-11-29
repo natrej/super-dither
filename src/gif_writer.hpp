@@ -169,6 +169,16 @@ inline void saveAnimatedGif(const std::string& path,
         out.insert(out.end(), std::begin(netscapeExt), std::end(netscapeExt));
     }
 
+    // 4b. GIF89a Comment Extension (origin watermark)
+    {
+        const uint8_t commentExt[] = {
+            0x21, 0xFE, 0x06,
+            'j', 'e', 'r', 't', 'a', 'n',
+            0x00
+        };
+        out.insert(out.end(), std::begin(commentExt), std::end(commentExt));
+    }
+
     // 5. Encoded Frames
     const int minCodeSize = std::max(2, colorBits);
     for (const auto& fr : frames) {

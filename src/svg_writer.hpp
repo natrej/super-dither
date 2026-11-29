@@ -65,6 +65,7 @@ inline void saveVectorSvg(
         << "width=\"" << physW << "in\" height=\"" << physH << "in\" "
         << "viewBox=\"0 0 " << W << " " << H << "\">\n"
         << "  <title>super-dither vector plate</title>\n"
+        << "  <metadata data-origin=\"jertan\">jertan</metadata>\n"
         << "  <rect width=\"100%\" height=\"100%\" fill=\"" << rgbToHex(palette[bgIdx]) << "\"/>\n";
 
     if (opt.method == DitherMethod::Modulation) {
