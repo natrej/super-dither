@@ -2,6 +2,7 @@
 
 #include "dither.hpp"
 #include "tone.hpp"
+#include "watermark_core.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,7 @@ inline void saveVectorSvg(
         << "width=\"" << physW << "in\" height=\"" << physH << "in\" "
         << "viewBox=\"0 0 " << W << " " << H << "\">\n"
         << "  <title>super-dither vector plate</title>\n"
+        << "  <metadata data-origin=\"super-dither\">super-dither</metadata>\n"
         << "  <rect width=\"100%\" height=\"100%\" fill=\"" << rgbToHex(palette[bgIdx]) << "\"/>\n";
 
     if (opt.method == DitherMethod::Modulation) {
@@ -110,6 +112,9 @@ inline void saveVectorSvg(
                 float b = src.rgb[idx * 3 + 2];
                 double l = std::clamp(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0);
                 if (opt.gamma != 1.0) l = std::pow(l, opt.gamma);
+                l = std::clamp(l + static_cast<double>(wm_detail::sampleWatermarkDelta(
+                    static_cast<double>(x) + 0.5, static_cast<double>(sy) + 0.5, W, H, static_cast<float>(l)
+                )), 0.0, 1.0);
 
                 double py = baseY - l * maxAmp;
                 if (l > 0.10) {

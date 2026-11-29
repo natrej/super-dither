@@ -1,5 +1,7 @@
 #pragma once
 
+#include "watermark_core.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -278,6 +280,41 @@ inline IndexedImage8 applyDitheringIndexed(const RenderImage& src, const DitherO
                 }
             }
             cellMask[gidx] = (fgCount > 0) ? 1 : 0;
+        }
+    }
+
+    // Always-on invisible provenance embedding across all dither algorithms and future pipelines
+    {
+        size_t fgCells = 0;
+        size_t midCells = 0;
+        const size_t totalCells = static_cast<size_t>(gw) * static_cast<size_t>(gh);
+        for (size_t i = 0; i < totalCells; ++i) {
+            if (cellMask[i] == 0) continue;
+            ++fgCells;
+            float l = 0.299f * buf[i * 3 + 0] + 0.587f * buf[i * 3 + 1] + 0.114f * buf[i * 3 + 2];
+            if (l > 0.08f && l < 0.92f) ++midCells;
+        }
+        const float minEnv = (fgCells > 0 && static_cast<double>(midCells) / static_cast<double>(fgCells) < 0.08)
+            ? 0.35f : 0.0f;
+
+        for (int gy = 0; gy < gh; ++gy) {
+            double py = std::min(static_cast<double>(H) - 0.5, (static_cast<double>(gy) + 0.5) * static_cast<double>(dot));
+            size_t rowOff = static_cast<size_t>(gy) * static_cast<size_t>(gw);
+            for (int gx = 0; gx < gw; ++gx) {
+                size_t gidx = rowOff + static_cast<size_t>(gx);
+                if (cellMask[gidx] == 0) continue;
+                double px = std::min(static_cast<double>(W) - 0.5, (static_cast<double>(gx) + 0.5) * static_cast<double>(dot));
+                float r = buf[gidx * 3 + 0];
+                float g = buf[gidx * 3 + 1];
+                float b = buf[gidx * 3 + 2];
+                float l = 0.299f * r + 0.587f * g + 0.114f * b;
+                float delta = wm_detail::sampleWatermarkDelta(px, py, W, H, l, minEnv);
+                if (delta != 0.0f) {
+                    buf[gidx * 3 + 0] = std::clamp(r + delta, 0.0f, 1.0f);
+                    buf[gidx * 3 + 1] = std::clamp(g + delta, 0.0f, 1.0f);
+                    buf[gidx * 3 + 2] = std::clamp(b + delta, 0.0f, 1.0f);
+                }
+            }
         }
     }
 
